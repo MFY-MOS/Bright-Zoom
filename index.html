@@ -30,7 +30,7 @@
 </section>
 <section>
 <h2>Batch invoices</h2>
-<p>Upload an Excel file with target amounts in column A and filenames in column B on the first worksheet. The first row can be a header. All rows use the currency selected above.</p>
+<p>Upload an Excel file with target amounts in column A and filenames in column B on the first worksheet. The first row can be a header. Column C is optional. Enter USD or HKD for each row, or leave it blank to use the currency selected above.</p>
 <div class="controls">
 <label>Batch targets<input id="batch-file" type="file" accept=".xlsx,.xls"></label>
 <button id="batch-generate" type="button" disabled>Generate batch</button>
@@ -38,7 +38,7 @@
 </div>
 <p id="batch-status" role="status"></p>
 <div class="scroll" id="batch-results" hidden>
-<table><thead><tr><th>Excel row</th><th>Target</th><th>Output filename</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
+<table><thead><tr><th>Excel row</th><th>Target</th><th>Currency</th><th>Output filename</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
 </div>
 </section>
 </main>
@@ -414,7 +414,7 @@ batchFile.addEventListener('change', () => {
 batchGenerate.onclick = async () => {
   const file = batchFile.files[0];
   const products = catalog;
-  const code = currency.value;
+  const defaultCurrency = currency.value;
   batchRunning = batchFile.disabled = true;
   refreshBatchButton();
   batchDownload.hidden = batchResults.hidden = true;
@@ -427,10 +427,10 @@ batchGenerate.onclick = async () => {
     if (!sheet?.['!ref']) throw new Error('The first worksheet has no data.');
     const range = XLSX.utils.decode_range(sheet['!ref']);
     range.s.c = 0;
-    range.e.c = 1;
+    range.e.c = 2;
     const rows = XLSX.utils.sheet_to_json(sheet, {header:1, range, raw:true, blankrows:true})
-      .map(([amount, name], index) => ({amount, name, row: range.s.r + index + 1}))
-      .filter(({amount, name}) => String(amount ?? '').trim() || String(name ?? '').trim());
+      .map(([amount, name, currency], index) => ({amount, name, currency, row: range.s.r + index + 1}))
+      .filter(({amount, name, currency}) => [amount, name, currency].some(value => String(value ?? '').trim()));
     if (/^(?:target(?: total| amount)?|amount|total)$/i.test(String(rows[0]?.amount ?? '').trim())) rows.shift();
     if (!rows.length) throw new Error('The first worksheet has no target rows.');
 
@@ -440,13 +440,18 @@ batchGenerate.onclick = async () => {
     batchResults.hidden = false;
     batchWorker = new Worker(workerUrl);
     for (const [index, entry] of rows.entries()) {
-      batchStatus.textContent = 'Processing ' + (index + 1) + ' of ' + rows.length + ' · ' + code;
+      batchStatus.textContent = 'Processing ' + (index + 1) + ' of ' + rows.length;
       const cents = parseAmount(entry.amount);
+      const code = String(entry.currency ?? '').trim().toUpperCase() || defaultCurrency;
       const row = batchRows.insertRow();
-      for (const value of [entry.row, cents ? code + ' ' + money(cents) : String(entry.amount ?? ''), String(entry.name ?? '')]) {
+      for (const value of [entry.row, cents ? money(cents) : String(entry.amount ?? ''), code, String(entry.name ?? '')]) {
         row.insertCell().textContent = value;
       }
       const outcome = row.insertCell();
+      if (code !== 'USD' && code !== 'HKD') {
+        outcome.textContent = 'Invalid currency. Use USD or HKD.';
+        continue;
+      }
       if (!cents || !String(entry.name ?? '').trim()) {
         outcome.textContent = !cents ? 'Invalid target amount' : 'Missing filename';
         continue;
@@ -466,7 +471,7 @@ batchGenerate.onclick = async () => {
         name = baseName.slice(0, -4) + '-' + suffix + '.csv';
       }
       usedNames.add(name.toLowerCase());
-      row.cells[2].textContent = name;
+      row.cells[3].textContent = name;
       const csv = invoiceCsv(products, result.lines, code, cents);
       zip.file(name, '\uFEFF' + csv);
       const button = document.createElement('button');
@@ -478,10 +483,10 @@ batchGenerate.onclick = async () => {
     }
     if (matches) {
       const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE'});
-      batchDownload.onclick = () => saveFile(blob, 'bright-zoom-invoices-' + code + '.zip');
+      batchDownload.onclick = () => saveFile(blob, 'bright-zoom-invoices-' + 'batch.zip');
       batchDownload.hidden = false;
     }
-    batchStatus.textContent = matches + ' of ' + rows.length + ' targets matched exactly · ' + code;
+    batchStatus.textContent = matches + ' of ' + rows.length + ' targets matched exactly';
   } catch (error) {
     batchStatus.textContent = error.message;
   } finally {
