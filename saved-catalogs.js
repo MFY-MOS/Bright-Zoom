@@ -55,8 +55,8 @@ onAuthStateChanged(auth, async user => {
       restoreLocalAfterSignOut();
     }
     batchRows.replaceChildren();
-    batchResults.hidden = batchDownload.hidden = true;
-    batchDownload.onclick = null;
+    batchResults.hidden = true;
+    clearBatchDownload();
     batchStatus.textContent = '';
     cloudStatus.textContent = 'Sign in to access shared catalogs.';
     return;
@@ -81,7 +81,7 @@ onAuthStateChanged(auth, async user => {
 
 signInButton.onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(showError);
 signOutButton.onclick = () => {
-  if (batchRunning) {
+  if (batchRunning || batchExporting) {
     cloudStatus.textContent = 'Wait for the batch to finish before signing out.';
     return;
   }

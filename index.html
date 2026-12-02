@@ -9,6 +9,10 @@
 .controls{display:flex;gap:16px;flex-wrap:wrap;align-items:end}label{display:grid;gap:7px;font-weight:650;min-width:0}input,select,button{font:inherit;border:1px solid #9bacaa;border-radius:7px;padding:9px 12px;max-width:100%;min-height:44px}button{background:#075b50;color:white;border-color:#075b50;font-weight:700;cursor:pointer}button:disabled{opacity:.55;cursor:default}
 #status{margin-bottom:0;color:#354b48}#status:empty{display:none} .toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.toolbar h2{margin:0}.scroll{overflow:auto;margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #dde6e4}th{font-size:.85rem;background:#eef3f2}td:nth-child(n+4){white-space:nowrap;font-variant-numeric:tabular-nums}td small{display:block;color:#526764;margin-top:4px}
 .button{display:inline-flex;align-items:center;min-height:44px;border:1px solid #075b50;border-radius:7px;padding:9px 12px;color:#075b50;font-weight:700;text-decoration:none}.button:hover{background:#eef3f2}
+#batch-download-options{border:1px solid #d1ddda;border-radius:8px;margin:16px 0 0;padding:10px 12px 12px}
+.batch-format-controls{align-items:center}
+.batch-format-controls label{display:inline-flex;align-items:center;gap:6px}
+.batch-format-controls input{min-height:auto;accent-color:#075b50}
 </style>
 <main>
 <h1>Bright Zoom Invoice Matcher</h1>
@@ -37,8 +41,17 @@
 <label>Batch targets<input id="batch-file" type="file" accept=".xlsx,.xls"></label>
 <a class="button" id="batch-template" href="bright-zoom-batch-template.xlsx" download>Download Excel template</a>
 <button id="batch-generate" type="button" disabled>Generate batch</button>
-<button id="batch-download" type="button" hidden>Download ZIP (CSV, Excel, PDF)</button>
+
 </div>
+<fieldset id="batch-download-options" hidden>
+<legend>ZIP download formats</legend>
+<div class="controls batch-format-controls">
+<label><input type="checkbox" value="csv" checked> CSV</label>
+<label><input type="checkbox" value="xlsx" checked> Excel</label>
+<label><input type="checkbox" value="pdf" checked> PDF</label>
+<button id="batch-download" type="button">Download ZIP</button>
+</div>
+</fieldset>
 <p id="batch-status" role="status"></p>
 <div class="scroll" id="batch-results" hidden>
 <table><thead><tr><th>Excel row</th><th>Target</th><th>Currency</th><th>Output filename (without extension)</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
@@ -381,13 +394,17 @@ if (location.protocol === 'file:') {
 const batchFile = byId('batch-file');
 const batchGenerate = byId('batch-generate');
 const batchDownload = byId('batch-download');
+const batchDownloadOptions = byId('batch-download-options');
+const batchFormats = [...batchDownloadOptions.querySelectorAll('input[type="checkbox"]')];
 const batchStatus = byId('batch-status');
 const batchRows = byId('batch-rows');
 const batchResults = byId('batch-results');
 let batchRunning = false;
+let batchExporting = false;
+let batchInvoices = [];
 
 function refreshBatchButton() {
-  batchGenerate.disabled = batchRunning || loading || !catalog || !batchFile.files.length;
+  batchGenerate.disabled = batchRunning || batchExporting || loading || !catalog || !batchFile.files.length;
 }
 let selection = 0;
 
@@ -763,8 +780,50 @@ function saveFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function clearBatchDownload() {
+  batchInvoices = [];
+  batchDownloadOptions.hidden = true;
+}
+
+function refreshBatchDownload() {
+  batchDownload.disabled = batchExporting || !batchFormats.some(input => input.checked);
+}
+
+for (const input of batchFormats) input.addEventListener('change', refreshBatchDownload);
+
+batchDownload.onclick = async () => {
+  const formats = batchFormats.filter(input => input.checked).map(input => input.value);
+  const invoices = batchInvoices;
+  if (batchExporting || !formats.length || !invoices.length) return;
+  batchExporting = batchFile.disabled = batchDownloadOptions.disabled = true;
+  refreshBatchDownload();
+  refreshBatchButton();
+  try {
+    const zip = new JSZip();
+    for (const [index, {name, invoice}] of invoices.entries()) {
+      if (invoices !== batchInvoices) return;
+      batchStatus.textContent = 'Preparing ZIP · ' + (index + 1) + ' of ' + invoices.length;
+      for (const format of formats) {
+        zip.file(name + '.' + format, await invoiceExport(invoice, name, format));
+      }
+      if ((index & 7) === 7) await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE'});
+    if (invoices !== batchInvoices) return;
+    saveFile(blob, 'bright-zoom-invoices-batch.zip');
+    batchStatus.textContent = 'ZIP downloaded · ' + formats.map(format => exportFormats[format]).join(', ');
+  } catch {
+    if (invoices === batchInvoices) batchStatus.textContent = 'Could not prepare the ZIP. Try downloading again.';
+  } finally {
+    batchExporting = batchFile.disabled = batchDownloadOptions.disabled = false;
+    refreshBatchDownload();
+    refreshBatchButton();
+  }
+};
+
 batchFile.addEventListener('change', () => {
-  batchResults.hidden = batchDownload.hidden = true;
+  clearBatchDownload();
+  batchResults.hidden = true;
   batchStatus.textContent = '';
   refreshBatchButton();
 });
@@ -775,7 +834,8 @@ batchGenerate.onclick = async () => {
   const defaultCurrency = currency.value;
   batchRunning = batchFile.disabled = true;
   refreshBatchButton();
-  batchDownload.hidden = batchResults.hidden = true;
+  clearBatchDownload();
+  batchResults.hidden = true;
   batchRows.replaceChildren();
   batchStatus.textContent = 'Reading batch workbook…';
   let batchWorker;
@@ -792,9 +852,8 @@ batchGenerate.onclick = async () => {
     if (/^(?:target(?: total| amount)?|amount|total)$/i.test(String(rows[0]?.amount ?? '').trim())) rows.shift();
     if (!rows.length) throw new Error('The first worksheet has no target rows.');
 
-    const zip = new JSZip();
+    const invoices = [];
     const usedNames = new Set();
-    let matches = 0;
     batchResults.hidden = false;
     batchWorker = new Worker(workerUrl);
     for (const [index, entry] of rows.entries()) {
@@ -832,21 +891,18 @@ batchGenerate.onclick = async () => {
       row.cells[3].textContent = name;
       const invoice = invoiceRows(products, result.lines, code, cents);
       for (const [format, label] of Object.entries(exportFormats)) {
-        zip.file(name + '.' + format, await invoiceExport(invoice, name, format));
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = 'Download ' + label;
         bindInvoiceDownload(button, invoice, name, format, batchStatus);
         outcome.append(button, ' ');
       }
-      matches++;
+      invoices.push({name, invoice});
     }
-    if (matches) {
-      const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE'});
-      batchDownload.onclick = () => saveFile(blob, 'bright-zoom-invoices-' + 'batch.zip');
-      batchDownload.hidden = false;
-    }
-    batchStatus.textContent = matches + ' of ' + rows.length + ' targets matched exactly';
+    batchInvoices = invoices;
+    batchDownloadOptions.hidden = !invoices.length;
+    refreshBatchDownload();
+    batchStatus.textContent = invoices.length + ' of ' + rows.length + ' targets matched exactly';
   } catch (error) {
     batchStatus.textContent = error.message;
   } finally {
