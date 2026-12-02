@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bright Zoom Invoice Matcher</title>
+<title>Bright Zoom PO Generator</title>
 <style>
 :root{font:16px system-ui,sans-serif;color:#182527;background:#eef3f2;color-scheme:light}
 *{box-sizing:border-box} main{max-width:1080px;margin:auto;padding:56px 22px}h1{font-size:clamp(1.8rem,4vw,2.6rem);margin:0}p{line-height:1.5}form,section{background:white;border:1px solid #d1ddda;border-radius:14px;padding:24px;margin-top:24px}
@@ -15,19 +15,18 @@
 .batch-format-controls input{min-height:auto;accent-color:#075b50}
 </style>
 <main>
-<h1>Bright Zoom Invoice Matcher</h1>
-<p>Upload your Excel catalog, select a currency, and enter the invoice total. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
+<h1>Bright Zoom PO Generator</h1>
+<p>Upload your Excel price list for this session, select a currency, and enter the PO total. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
 <form id="form">
 <div class="controls">
-<label>Excel catalog<input id="file" type="file" accept=".xlsx"></label>
+<label>Excel price list<input id="file" type="file" accept=".xlsx"></label>
 <label>Currency<select id="currency"><option>USD</option><option>HKD</option></select></label>
 <label>Target amount<input id="target" inputmode="decimal" placeholder="1,000.00" required></label>
-<label>Output filename <input id="filename" maxlength="180" placeholder="invoice-001.csv"></label>
+<label>Output filename <input id="filename" maxlength="180" placeholder="PO-001"></label>
 <button id="generate" disabled>Generate</button>
 </div>
 <p id="catalog-info" aria-live="polite"></p>
 <p id="catalog-warning" role="status" hidden></p>
-<button id="forget" type="button" hidden>Forget catalog</button>
 <p id="status" role="status"></p>
 </form>
 <section id="results" hidden>
@@ -35,7 +34,7 @@
 <div class="scroll"><table><thead><tr><th>Product</th><th>Listed unit</th><th>Units per pack</th><th>Packs</th><th>Total units</th><th>Unit price</th><th>Line total</th></tr></thead><tbody id="lines"></tbody></table></div>
 </section>
 <section>
-<h2>Batch invoices</h2>
+<h2>Batch POs</h2>
 <p>Upload an Excel file with target amounts in column A and filenames in column B on the first worksheet. The first row can be a header. Column C is optional. Enter USD or HKD for each row, or leave it blank to use the currency selected above.</p>
 <div class="controls">
 <label>Batch targets<input id="batch-file" type="file" accept=".xlsx,.xls"></label>
@@ -56,17 +55,6 @@
 <div class="scroll" id="batch-results" hidden>
 <table><thead><tr><th>Excel row</th><th>Target</th><th>Currency</th><th>Output filename (without extension)</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
 </div>
-</section>
-<section id="cloud-catalogs" hidden>
-<h2>Saved Catalogs</h2>
-<div class="controls">
-<button id="cloud-sign-in" type="button">Sign in with Google</button>
-<button id="cloud-sign-out" type="button" hidden>Sign out</button>
-<label>Saved catalog<select id="cloud-catalog" disabled><option value="">Select a saved catalog</option></select></label>
-<label hidden>New catalog name<input id="cloud-name" maxlength="100"></label>
-<button id="cloud-save" type="button" hidden>Save loaded catalog</button>
-</div>
-<p id="cloud-status" role="status"></p>
 </section>
 </main>
 <script>
@@ -344,13 +332,11 @@ onmessage = ({data}) => {
 };
 `], { type: 'text/javascript' }));
 const readCatalog = new Function(core + '\nreturn readCatalog;')();
-const storageKey = 'bright-zoom-catalog-v1';
 const catalogInfo = byId('catalog-info');
-const forget = byId('forget');
 let catalog, worker, lastRequest, lastKey;
 let loading = false;
 if (location.protocol === 'file:') {
-  byId('batch-template').href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,UEsDBBQAAAAIAMyrgV1Gx01IlQAAAM0AAAAQAAAAZG9jUHJvcHMvYXBwLnhtbE3PTQvCMAwG4L9SdreZih6kDkQ9ip68zy51hbYpbYT67+0EP255ecgboi6JIia2mEXxLuRtMzLHDUDWI/o+y8qhiqHke64x3YGMsRoPpB8eA8OibdeAhTEMOMzit7Dp1C5GZ3XPlkJ3sjpRJsPiWDQ6sScfq9wcChDneiU+ixNLOZcrBf+LU8sVU57mym/8ZAW/B7oXUEsDBBQAAAAIAMyrgV0Uxqle7gAAACsCAAARAAAAZG9jUHJvcHMvY29yZS54bWzNksFqwzAMhl9l+J7ITkYOJs1lY6cWBits7GZstTWLY2NrJH37JV6bMrYH2NHS70+fQK0OUvuIz9EHjGQx3U2uH5LUYcNOREECJH1Cp1I5J4a5efDRKZqf8QhB6Q91RKg4b8AhKaNIwQIswkpkXWu01BEV+XjBG73iw2fsM8xowB4dDpRAlAJYt0wM56lv4QZYYITRpe8CmpWYq39icwfYJTklu6bGcSzHOufmHQS87bYved3CDonUoHH+laykc8ANu05+rR8e90+sq3jVFKIquNiLRtZcVvfvi+sPv5uw88Ye7D82vgp2Lfy6i+4LUEsDBBQAAAAIAMyrgV2ZXJwjEAYAAJwnAAATAAAAeGwvdGhlbWUvdGhlbWUxLnhtbO1aW3PaOBR+76/QeGf2bQvGNoG2tBNzaXbbtJmE7U4fhRFYjWx5ZJGEf79HNhDLlg3tkk26mzwELOn7zkVH5+g4efPuLmLohoiU8nhg2S/b1ru3L97gVzIkEUEwGaev8MAKpUxetVppAMM4fckTEsPcgosIS3gUy9Zc4FsaLyPW6rTb3VaEaWyhGEdkYH1eLGhA0FRRWm9fILTlHzP4FctUjWWjARNXQSa5iLTy+WzF/NrePmXP6TodMoFuMBtYIH/Ob6fkTlqI4VTCxMBqZz9Wa8fR0kiAgsl9lAW6Sfaj0xUIMg07Op1YznZ89sTtn4zK2nQ0bRrg4/F4OLbL0otwHATgUbuewp30bL+kQQm0o2nQZNj22q6RpqqNU0/T933f65tonAqNW0/Ta3fd046Jxq3QeA2+8U+Hw66JxqvQdOtpJif9rmuk6RZoQkbj63oSFbXlQNMgAFhwdtbM0gOWXin6dZQa2R273UFc8FjuOYkR/sbFBNZp0hmWNEZynZAFDgA3xNFMUHyvQbaK4MKS0lyQ1s8ptVAaCJrIgfVHgiHF3K/99Ze7yaQzep19Os5rlH9pqwGn7bubz5P8c+jkn6eT101CznC8LAnx+yNbYYcnbjsTcjocZ0J8z/b2kaUlMs/v+QrrTjxnH1aWsF3Pz+SejHIju932WH32T0duI9epwLMi15RGJEWfyC265BE4tUkNMhM/CJ2GmGpQHAKkCTGWoYb4tMasEeATfbe+CMjfjYj3q2+aPVehWEnahPgQRhrinHPmc9Fs+welRtH2Vbzco5dYFQGXGN80qjUsxdZ4lcDxrZw8HRMSzZQLBkGGlyQmEqk5fk1IE/4rpdr+nNNA8JQvJPpKkY9psyOndCbN6DMawUavG3WHaNI8ev4F+Zw1ChyRGx0CZxuzRiGEabvwHq8kjpqtwhErQj5iGTYacrUWgbZxqYRgWhLG0XhO0rQR/FmsNZM+YMjszZF1ztaRDhGSXjdCPmLOi5ARvx6GOEqa7aJxWAT9nl7DScHogstm/bh+htUzbCyO90fUF0rkDyanP+kyNAejmlkJvYRWap+qhzQ+qB4yCgXxuR4+5Xp4CjeWxrxQroJ7Af/R2jfCq/iCwDl/Ln3Ppe+59D2h0rc3I31nwdOLW95GblvE+64x2tc0LihjV3LNyMdUr5Mp2DmfwOz9aD6e8e362SSEr5pZLSMWkEuBs0EkuPyLyvAqxAnoZFslCctU02U3ihKeQhtu6VP1SpXX5a+5KLg8W+Tpr6F0PizP+Txf57TNCzNDt3JL6raUvrUmOEr0scxwTh7LDDtnPJIdtnegHTX79l125COlMFOXQ7gaQr4Dbbqd3Do4npiRuQrTUpBvw/npxXga4jnZBLl9mFdt59jR0fvnwVGwo+88lh3HiPKiIe6hhpjPw0OHeXtfmGeVxlA0FG1srCQsRrdguNfxLBTgZGAtoAeDr1EC8lJVYDFbxgMrkKJ8TIxF6HDnl1xf49GS49umZbVuryl3GW0iUjnCaZgTZ6vK3mWxwVUdz1Vb8rC+aj20FU7P/lmtyJ8MEU4WCxJIY5QXpkqi8xlTvucrScRVOL9FM7YSlxi84+bHcU5TuBJ2tg8CMrm7Oal6ZTFnpvLfLQwJLFuIWRLiTV3t1eebnK56Inb6l3fBYPL9cMlHD+U751/0XUOufvbd4/pukztITJx5xREBdEUCI5UcBhYXMuRQ7pKQBhMBzZTJRPACgmSmHICY+gu98gy5KRXOrT45f0Usg4ZOXtIlEhSKsAwFIRdy4+/vk2p3jNf6LIFthFQyZNUXykOJwT0zckPYVCXzrtomC4Xb4lTNuxq+JmBLw3punS0n/9te1D20Fz1G86OZ4B6zh3OberjCRaz/WNYe+TLfOXDbOt4DXuYTLEOkfsF9ioqAEativrqvT/klnDu0e/GBIJv81tuk9t3gDHzUq1qlZCsRP0sHfB+SBmOMW/Q0X48UYq2msa3G2jEMeYBY8wyhZjjfh0WaGjPVi6w5jQpvQdVA5T/b1A1o9g00HJEFXjGZtjaj5E4KPNz+7w2wwsSO4e2LvwFQSwMEFAAAAAgAzKuBXTAPCe1WAgAA0AQAABgAAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWx9VG1P2zAQ/iuWPyPShtehNBKkQ6ANraLAPrvptbFwfJl9IXS/fmcnrcq68SX2vTxP7jmfnXXoXn0FQOK9NtZPZEXUXCWJLyuolT/GBixHVuhqRWy6deIbB2oZQbVJ0tHoPKmVtjLPom/m8gxbMtrCzAnf1rVymxsw2E3kWG4dj3pdUXAkedaoNcyBnpuZYyvZsSx1DdZrtMLBaiKvx1dFzI8JLxo6v7cXQckC8TUY98uJHMnAbEFs5o3R8V+CsPkOKyrAGOZLpVAl6TeYcdpELpAI6xDnKkkRu1YOf4ON/wQDnMu1NAfJPclAGiT+GuqVOzmhqP39tvLb2Ffu00J5KND81EuqJvJSiiWsVGvoEbs7GHp1FvhKND5+Rdfnjr9IUbaeqxnAoQLaGIi7Wtt+Ve9Dt/egJ+l/oekATQdo+hd0fHoIjYCTAXASxffVRqlTRSrPHHbChWxmC5vYr4hihdqGqZmT46hmHOVPyq15Nq9rbC1lCTFlCCTlAL/5HP6jpaYlcasNWFXDPwiKzwmK1jmw5eYjMmEV29PsZS35+6KM5pVnxIsy1NvL/BjaDkeR8jCPTi/PLs65gAq7qcNmip0Ngxsd95ZLfwDv+XbsnF+dQ7dzcu3K8MW6Mcq+RhNC/ElTOMKiQvQgnudTgU7cfZsO4Ymcx2HeixyF1YB6A0EViJJHWSwC6TH3ZdMwmdGeWEx4B1qjxrlk8FHgzJKdL0s+aj1w+P6uP/Cham6S4dvDyo4vzqRw/Yz3Bl/TqKa/ZHFb8ZMDLiRwfIVIWyNM2e4Ry/8AUEsDBBQAAAAIAMyrgV1EICKbYAIAANAEAAAYAAAAeGwvd29ya3NoZWV0cy9zaGVldDIueG1sfZRLb9swDID/CuFzZztpsw1BEiCPdS2GAUHTbsBuikzHQvTwJLpu//0oOzFyWHOwLUp8fKRIz1rnj6FCJHgz2oZ5UhHV0ywLskIjQupqtHxSOm8EsegPWag9iqIzMjob5/nnzAhlk8Ws29v6xcw1pJXFrYfQGCP8+wq1a+fJKDlvPKlDRXEjW8xqccAd0ku99Sxlg5dCGbRBOQsey3myHE2Xk6jfKfxS2IaLNcRM9s4do/BYzJM8AqFGSdGD4M8rrlHr6Igx/p58JkPIaHi5Pnu/73LnXPYi4Nrp36qgap58TaDAUjSanlz7gKd8OkDpdOje0Pa6o3ySgGwCOXOyZgSjbP8Vb6dCZL1hF3UjSCxm3rXg4ym7i4uIzmGUjeXdked9xRa0uFdag7JAFcJKkKzgWfgDUoDhhm8gkPCk7AFiSdnzOJ1lxGGji0zyw5tDzPEQc/xBTK5FYywsp/DNEnoQULugYp2BuuAgjGsscRWogqYGckCt47JJZYSGWguJ4RrD7cBwe51hdWaI+XP31Q1BqTRaYfAGuHsB34SpNcKjfXVK4qc8H6XwzNomVivSF0WAVIZXUCVYxAKLa2h3A9rddbT1FHZdG8LLbgNM8vBjk8IS9lrYI0juSGgCho5cNt6jle/QNy4W8aboAjKOyjWqyUA1+YBqJ+L1VCoMAwPCFnw72okCFEFjCw7U95DqixVSWGslj/AdLXpByKPAxzcRzcLGtbYz/vO4/S9bdtHQMYGf3BzKBtBYMmKefmFW389PL5Cru8nYO+KJ6ZYV/3LQRwU+L52jsxDHZmjxxT9QSwMEFAAAAAgAzKuBXTgI47yRAgAAlgsAAA0AAAB4bC9zdHlsZXMueG1s3VZRb5swEP4riB8wQmhZmEIeihRp0jZVah/2aoIhlozNjKmS/fr5bAKk8VVbpb6MKMG+z99357szZNvrM6dPR0p1cGq56PPwqHX3JYr6w5G2pP8kOyoMUkvVEm2mqon6TlFS9UBqebRerdKoJUyEu60Y2n2r++AgB6HzcBVGu20txWxZh85glpKWBi+E52FBOCsVs2tJy/jZmddgOEguVaBNKDQPY7D0vx0cuxlEOeq0TEgFxsh5cL/luHxWU01pQlvt7bVYb2+94THOp4CT0Bl2245oTZXYm4nlWOMNFIzj53NnIm4UOcfr+/CvCb3krAKXTbGMdfX5/uHeZjNaUCdRezORl1JVVE2xx+HFtNtyWmtDV6w5wl3LLgJQa9maQcVIIwWxG7swxoGRPVDOn6BPftZX2qc6cAX/WkGtA8jfZWgCGodOxk1Af6nmtBeyd++SDTr2IvXDYHYj7PzXIDV9VLRmJzs/1ZP/K/W7j1XPPlR+kZp4Vl+/Xz0ai7Go+FW9J2sAhzcPf8Azgc8SQTkwrpkYZ0dWVVTclN3Ia1Kah86Vvllf0ZoMXD9PYB7O4++0YkObTaseYVvjqnn8Ddo7TqezbnwxUdETrYpxag7U9cmyFxBeI/Pz4RbBOA7zI4BhfrAIMI5jYX7+p/1s0P04DItt40U2KGeDchzLhxT2g/nxczJz+XeaZUmSplhGi8IbQYHlLU3h61fDYgMG5gc8/Vuu8WrjHfJ2H2A1fatDsJ3inYjtFM81IP68ASPL/NXG/AADqwLWO+Df7wd6ys9JEqgqFht2gnEkyzAEetHfo2mKZCeFj78+2ClJkizzI4D5I0gSDIHTiCNYBBADhiSJfQ++eh9Fl/dUNP8T3/0BUEsDBBQAAAAIAMyrgV2XirscwAAAABMCAAALAAAAX3JlbHMvLnJlbHOdkrluwzAMQH/F0J4wB9AhiDNl8RYE+QFWog/YEgWKRZ2/r9qlcZALGXk9PBLcHmlA7TiktoupGP0QUmla1bgBSLYlj2nOkUKu1CweNYfSQETbY0OwWiw+QC4ZZre9ZBanc6RXiFzXnaU92y9PQW+ArzpMcUJpSEszDvDN0n8y9/MMNUXlSiOVWxp40+X+duBJ0aEiWBaaRcnToh2lfx3H9pDT6a9jIrR6W+j5cWhUCo7cYyWMcWK0/jWCyQ/sfgBQSwMEFAAAAAgAzKuBXXSaXIpOAQAAvAIAAA8AAAB4bC93b3JrYm9vay54bWy1Ul1Lw0AQ/CvhfoBJixYsjQ9a1IJosaXvl2TTLL2PsLdptb/ezYVgQRBffLrb2WN2ZvYWJ0+HwvtD8mGNC7lqmNt5moayAavDlW/BSaf2ZDVLSfs0tAS6Cg0AW5NOs2yWWo1O3S1GrjWll4VnKBm9E7AHdgin8N3vy+SIAQs0yJ+5incDKrHo0OIZqlxlKgmNPz17wrN3rM2mJG9MriZDYwfEWP6AN73IrS5CRFgX71qE5GqWCWGNFDi+iPxaNB5BHg9Vx/4RDQMtNcMT+a5Ft+9pxEV6YSPmMJ5DiHP6S4y+rrGEpS87C46HHAlML9CFBtugEqct5Opec9kkW017GdT7kkGravDIIu4iMZqjNGhVRZn/J2nlAlMXl3qpaPqLomkMbkyrghodVK/CFgSXzZVrSvojOpte30xuZUOdMQ+CvbkXr6sx/PHj3H0BUEsDBBQAAAAIAMyrgV2N9yxatAAAAIkCAAAaAAAAeGwvX3JlbHMvd29ya2Jvb2sueG1sLnJlbHPFkk0KgzAQRq8ScoCO2tJFUVfduC1eIOj4g9GEzJTq7Wt1oYEuupGuwjch73swiR+oFbdmoKa1JMZeD5TIhtneAKhosFd0MhaH+aYyrlc8R1eDVUWnaoQoCK7g9gyZxnumyCeLvxBNVbUF3k3x7HHgL2B4GddRg8hS5MrVyImEUW9jguUITzNZiqxMpMvKUMK/hSJPKDpQiHjSSJvNmr3684H1PL/FrX2J69DfyeXjAN7PS99QSwMEFAAAAAgAzKuBXW6nJLweAQAAVwQAABMAAABbQ29udGVudF9UeXBlc10ueG1sxZTPTsMwDMZfpcp1ajJ24IDWXYAr7MALhNZdo+afYm90b4/bbpNAo2IqEpdGje3v5/iLsn47RsCsc9ZjIRqi+KAUlg04jTJE8BypQ3Ka+DftVNRlq3egVsvlvSqDJ/CUU68hNusnqPXeUvbc8Taa4AuRwKLIHsfEnlUIHaM1pSaOq4OvvlHyE0Fy5ZCDjYm44AShrhL6yM+AU93rAVIyFWRbnehFO85SnVVIRwsopyWu9Bjq2pRQhXLvuERiTKArbADIWTmKLqbJxBOG8Xs3mz/ITAE5c5tCRHYswe24syV9dR5ZCBKZ6SNeiCw9+3zQu11B9Us2j/cjpHbwA9WwzJ/xV48v+jf2sfrHPt5DaP/6qverdNr4M18N78nmE1BLAQIUAxQAAAAIAMyrgV1Gx01IlQAAAM0AAAAQAAAAAAAAAAAAAACAAQAAAABkb2NQcm9wcy9hcHAueG1sUEsBAhQDFAAAAAgAzKuBXRTGqV7uAAAAKwIAABEAAAAAAAAAAAAAAIABwwAAAGRvY1Byb3BzL2NvcmUueG1sUEsBAhQDFAAAAAgAzKuBXZlcnCMQBgAAnCcAABMAAAAAAAAAAAAAAIAB4AEAAHhsL3RoZW1lL3RoZW1lMS54bWxQSwECFAMUAAAACADMq4FdMA8J7VYCAADQBAAAGAAAAAAAAAAAAAAAgIEhCAAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1sUEsBAhQDFAAAAAgAzKuBXUQgIptgAgAA0AQAABgAAAAAAAAAAAAAAICBrQoAAHhsL3dvcmtzaGVldHMvc2hlZXQyLnhtbFBLAQIUAxQAAAAIAMyrgV04COO8kQIAAJYLAAANAAAAAAAAAAAAAACAAUMNAAB4bC9zdHlsZXMueG1sUEsBAhQDFAAAAAgAzKuBXZeKuxzAAAAAEwIAAAsAAAAAAAAAAAAAAIAB/w8AAF9yZWxzLy5yZWxzUEsBAhQDFAAAAAgAzKuBXXSaXIpOAQAAvAIAAA8AAAAAAAAAAAAAAIAB6BAAAHhsL3dvcmtib29rLnhtbFBLAQIUAxQAAAAIAMyrgV2N9yxatAAAAIkCAAAaAAAAAAAAAAAAAACAAWMSAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc1BLAQIUAxQAAAAIAMyrgV1upyS8HgEAAFcEAAATAAAAAAAAAAAAAACAAU8TAABbQ29udGVudF9UeXBlc10ueG1sUEsFBgAAAAAKAAoAhAIAAJ4UAAAAAA==';
+  byId('batch-template').href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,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';
 }
 const batchFile = byId('batch-file');
 const batchGenerate = byId('batch-generate');
@@ -362,29 +348,18 @@ const batchRows = byId('batch-rows');
 const batchResults = byId('batch-results');
 let batchRunning = false;
 let batchExporting = false;
-let batchInvoices = [];
+let batchOrders = [];
 
 function refreshBatchButton() {
   batchGenerate.disabled = batchRunning || batchExporting || loading || !catalog || !batchFile.files.length;
 }
 let selection = 0;
 
-let activeCatalogSource;
-async function restoreLocalAfterSignOut() {
-  const current = selection;
-  try {
-    const record = await catalogStorage('get');
-    if (record && current === selection) showCatalog(record, true);
-  } catch {}
-}
-
-function showCatalog(record, saved, source = 'local') {
-  activeCatalogSource = source;
+function showCatalog(record) {
   catalog = record?.products;
   lastRequest = lastKey = null;
   catalogInfo.textContent = record
-    ? record.name + ' · ' + catalog.length.toLocaleString('en-US') + ' products loaded. ' +
-      (source === 'cloud' ? 'Loaded from Firebase.' : saved ? 'Saved in this browser.' : 'Available for this session.')
+    ? record.name + ' · ' + catalog.length.toLocaleString('en-US') + ' products loaded for this session.'
     : '';
   const warning = byId('catalog-warning');
   const report = record?.report;
@@ -392,7 +367,6 @@ function showCatalog(record, saved, source = 'local') {
   warning.textContent = warning.hidden ? '' : report.skipped.toLocaleString('en-US') +
     ' product rows skipped. Check the minimum quantity and cached USD and HKD sale prices. Excel rows: ' +
     report.firstRows.join(', ') + (report.skipped > report.firstRows.length ? ', …' : '.');
-  forget.hidden = !record || source === 'cloud';
   clearResult();
 }
 
@@ -406,47 +380,6 @@ function clearResult() {
   status.textContent = '';
 }
 
-const catalogDatabase = new Promise((resolve, reject) => {
-  try {
-    const request = indexedDB.open('bright-zoom', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('catalog');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('Browser storage is busy.'));
-  } catch (error) {
-    reject(error);
-  }
-});
-
-async function catalogStorage(method, record) {
-  const db = await catalogDatabase;
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction('catalog', method === 'get' ? 'readonly' : 'readwrite');
-    const store = transaction.objectStore('catalog');
-    const request = method === 'put' ? store.put(record, 'current') : store[method]('current');
-    transaction.oncomplete = () => resolve(request.result);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-async function restoreCatalog() {
-  try {
-    const saved = await catalogStorage('get');
-    if (!selection && saved?.products?.length) showCatalog(saved, true);
-    if (saved || selection) return;
-  } catch {
-    if (selection) return;
-  }
-  try {
-    const legacy = JSON.parse(localStorage.getItem(storageKey));
-    if (legacy?.products?.length) showCatalog(legacy, true);
-  } catch {
-    status.textContent = 'Browser storage is unavailable. Upload a catalog to use it in this session.';
-  }
-}
-
-restoreCatalog();
-
 file.addEventListener('change', async () => {
   const workbook = file.files[0];
   if (!workbook) return;
@@ -459,17 +392,8 @@ file.addEventListener('change', async () => {
     if (current !== selection) return;
     const report = {};
     const record = { name: workbook.name, products: readCatalog(buffer, report), report };
-    let saved = true;
-    try {
-      await catalogStorage('put', record);
-      try { localStorage.removeItem(storageKey); } catch {}
-    } catch {
-      saved = false;
-    }
-    if (current !== selection) return;
     loading = false;
-    showCatalog(record, saved);
-    if (!saved) status.textContent = 'This catalog could not be saved. An earlier saved catalog may return when you reopen the page.';
+    showCatalog(record);
   } catch (error) {
     if (current !== selection) return;
     loading = false;
@@ -479,19 +403,6 @@ file.addEventListener('change', async () => {
     if (current === selection) file.value = '';
   }
 });
-
-forget.onclick = async () => {
-  const current = ++selection;
-  loading = false;
-  file.value = '';
-  showCatalog(null);
-  let removed = true;
-  try { localStorage.removeItem(storageKey); } catch { removed = false; }
-  try { await catalogStorage('delete'); } catch { removed = false; }
-  if (!removed && current === selection) {
-    status.textContent = 'The catalog was cleared from this page. Browser storage could not be cleared.';
-  }
-};
 
 currency.addEventListener('change', clearResult);
 target.addEventListener('input', clearResult);
@@ -509,7 +420,7 @@ form.addEventListener('submit', event => {
     return;
   }
   const code = currency.value;
-  const outputName = invoiceFilename(byId('filename').value, 'bright-zoom-invoice-' + code);
+  const outputName = poFilename(byId('filename').value, 'bright-zoom-po-' + code);
   const request = code + ':' + cents;
   const previous = request === lastRequest ? lastKey : '';
   generate.disabled = true;
@@ -540,12 +451,12 @@ form.addEventListener('submit', event => {
         row.insertCell().textContent = value;
       }
     }
-    const rows = invoiceRows(catalog, data.lines, code, cents);
-    bindInvoiceDownload(download, rows, outputName, 'csv', status);
+    const rows = poRows(catalog, data.lines, code, cents);
+    bindPoDownload(download, rows, outputName, 'csv', status);
     for (const format of ['xlsx', 'pdf']) {
-      bindInvoiceDownload(byId('download-' + format), rows, outputName, format, status);
+      bindPoDownload(byId('download-' + format), rows, outputName, format, status);
     }
-    total.textContent = 'Invoice total · ' + code + ' ' + (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 });
+    total.textContent = 'PO total · ' + code + ' ' + (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 });
     results.hidden = false;
     status.textContent = data.key === previous ? 'The search returned the same exact match.' : 'Exact match found.';
     lastRequest = request;
@@ -562,17 +473,17 @@ function parseAmount(value) {
   return Number.isSafeInteger(cents) && cents >= 1 && cents <= 99999999999 ? cents : null;
 }
 
-function invoiceFilename(value, fallback) {
+function poFilename(value, fallback) {
   let name = String(value ?? '').trim().replace(/\.(?:csv|xlsx|pdf)$/i, '')
     .replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_').replace(/^\.+|[. ]+$/g, '').slice(0, 180);
   if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = '_' + name;
   return name || fallback;
 }
 
-const invoiceHeaders = ['Product', 'Supplier', 'Listed unit', 'Units per pack', 'Packs', 'Total units', 'Currency', 'Unit price', 'Line total'];
+const poHeaders = ['Product', 'Supplier', 'Listed unit', 'Units per pack', 'Packs', 'Total units', 'Currency', 'Unit price', 'Line total'];
 const exportFormats = {csv: 'CSV', xlsx: 'Excel', pdf: 'PDF'};
 
-function invoiceRows(products, matched, code, cents) {
+function poRows(products, matched, code, cents) {
   const rows = matched.map(item => {
     const product = products[item.index];
     return [product.name, product.supplier || '', product.unit, product.pack,
@@ -582,16 +493,16 @@ function invoiceRows(products, matched, code, cents) {
   return rows;
 }
 
-function invoiceCsv(rows) {
+function poCsv(rows) {
   const escaped = rows.map(row => [safeText(row[0]), safeText(row[1]), safeText(row[2]), ...row.slice(3)]);
-  return '\uFEFF' + [invoiceHeaders, ...escaped].map(row => row.map(csvCell).join(',')).join('\r\n');
+  return '\uFEFF' + [poHeaders, ...escaped].map(row => row.map(csvCell).join(',')).join('\r\n');
 }
 
-function invoiceExcel(rows) {
+function poExcel(rows) {
   const values = rows.map(row => row.map((value, column) => (
     value !== '' && [7, 8].includes(column) ? Number(value) : value
   )));
-  const sheet = XLSX.utils.aoa_to_sheet([invoiceHeaders, ...values]);
+  const sheet = XLSX.utils.aoa_to_sheet([poHeaders, ...values]);
   sheet['!cols'] = [58, 30, 15, 15, 10, 14, 12, 19, 19].map(wch => ({wch}));
   for (let index = 0; index < rows.length; index++) {
     const unitPrice = sheet['H' + (index + 2)];
@@ -599,11 +510,11 @@ function invoiceExcel(rows) {
     sheet['I' + (index + 2)].z = '#,##0.00';
   }
   const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, 'Invoice');
+  XLSX.utils.book_append_sheet(book, sheet, 'PO Draft');
   return XLSX.write(book, {bookType: 'xlsx', type: 'array', compression: true});
 }
 
-async function invoicePdf(rows, name) {
+async function poPdf(rows, name) {
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
   const doc = await PDFDocument.create();
   const regular = await doc.embedFont(StandardFonts.Helvetica);
@@ -681,14 +592,14 @@ async function invoicePdf(rows, name) {
   async function newPage() {
     page = doc.addPage([pageWidth, pageHeight]);
     y = pageHeight - margin;
-    await draw('Bright Zoom Invoice Draft', margin, y - 15, bold, 19);
+    await draw('Bright Zoom Purchase Order Draft', margin, y - 15, bold, 19);
     y -= 27;
     for (const line of wrap(name, tableWidth, regular, 10)) {
       await draw(line, margin, y - 10, regular, 10);
       y -= 13;
     }
     y -= 12;
-    await drawRow(invoiceHeaders.map((label, index) => wrap(label, widths[index] - 6, bold, size)), bold);
+    await drawRow(poHeaders.map((label, index) => wrap(label, widths[index] - 6, bold, size)), bold);
   }
 
   await newPage();
@@ -706,10 +617,10 @@ async function invoicePdf(rows, name) {
   return doc.save();
 }
 
-async function invoiceExport(rows, name, format) {
-  if (format === 'csv') return invoiceCsv(rows);
-  if (format === 'xlsx') return invoiceExcel(rows);
-  return invoicePdf(rows, name);
+async function poExport(rows, name, format) {
+  if (format === 'csv') return poCsv(rows);
+  if (format === 'xlsx') return poExcel(rows);
+  return poPdf(rows, name);
 }
 
 const exportMimeTypes = {
@@ -718,11 +629,11 @@ const exportMimeTypes = {
   pdf: 'application/pdf'
 };
 
-function bindInvoiceDownload(button, rows, name, format, message) {
+function bindPoDownload(button, rows, name, format, message) {
   button.onclick = async () => {
     button.disabled = true;
     try {
-      const data = await invoiceExport(rows, name, format);
+      const data = await poExport(rows, name, format);
       saveFile(new Blob([data], {type: exportMimeTypes[format]}), name + '.' + format);
     } catch {
       message.textContent = 'Could not export ' + name + ' as ' + exportFormats[format] + '.';
@@ -742,7 +653,7 @@ function saveFile(blob, name) {
 }
 
 function clearBatchDownload() {
-  batchInvoices = [];
+  batchOrders = [];
   batchDownloadOptions.hidden = true;
 }
 
@@ -754,27 +665,27 @@ for (const input of batchFormats) input.addEventListener('change', refreshBatchD
 
 batchDownload.onclick = async () => {
   const formats = batchFormats.filter(input => input.checked).map(input => input.value);
-  const invoices = batchInvoices;
-  if (batchExporting || !formats.length || !invoices.length) return;
+  const orders = batchOrders;
+  if (batchExporting || !formats.length || !orders.length) return;
   batchExporting = batchFile.disabled = batchDownloadOptions.disabled = true;
   refreshBatchDownload();
   refreshBatchButton();
   try {
     const zip = new JSZip();
-    for (const [index, {name, invoice}] of invoices.entries()) {
-      if (invoices !== batchInvoices) return;
-      batchStatus.textContent = 'Preparing ZIP · ' + (index + 1) + ' of ' + invoices.length;
+    for (const [index, {name, order}] of orders.entries()) {
+      if (orders !== batchOrders) return;
+      batchStatus.textContent = 'Preparing ZIP · ' + (index + 1) + ' of ' + orders.length;
       for (const format of formats) {
-        zip.file(name + '.' + format, await invoiceExport(invoice, name, format));
+        zip.file(name + '.' + format, await poExport(order, name, format));
       }
       if ((index & 7) === 7) await new Promise(resolve => setTimeout(resolve, 0));
     }
     const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE'});
-    if (invoices !== batchInvoices) return;
-    saveFile(blob, 'bright-zoom-invoices-batch.zip');
+    if (orders !== batchOrders) return;
+    saveFile(blob, 'bright-zoom-po-batch.zip');
     batchStatus.textContent = 'ZIP downloaded · ' + formats.map(format => exportFormats[format]).join(', ');
   } catch {
-    if (invoices === batchInvoices) batchStatus.textContent = 'Could not prepare the ZIP. Try downloading again.';
+    if (orders === batchOrders) batchStatus.textContent = 'Could not prepare the ZIP. Try downloading again.';
   } finally {
     batchExporting = batchFile.disabled = batchDownloadOptions.disabled = false;
     refreshBatchDownload();
@@ -813,7 +724,7 @@ batchGenerate.onclick = async () => {
     if (/^(?:target(?: total| amount)?|amount|total)$/i.test(String(rows[0]?.amount ?? '').trim())) rows.shift();
     if (!rows.length) throw new Error('The first worksheet has no target rows.');
 
-    const invoices = [];
+    const orders = [];
     const usedNames = new Set();
     batchResults.hidden = false;
     batchWorker = new Worker(workerUrl);
@@ -843,27 +754,27 @@ batchGenerate.onclick = async () => {
         outcome.textContent = result.error || (result.limited ? 'Search limit reached' : 'No exact match under draft rules');
         continue;
       }
-      const baseName = invoiceFilename(entry.name, 'invoice-row-' + entry.row);
+      const baseName = poFilename(entry.name, 'po-row-' + entry.row);
       let name = baseName;
       for (let suffix = 2; usedNames.has(name.toLowerCase()); suffix++) {
         name = baseName + '-' + suffix;
       }
       usedNames.add(name.toLowerCase());
       row.cells[3].textContent = name;
-      const invoice = invoiceRows(products, result.lines, code, cents);
+      const order = poRows(products, result.lines, code, cents);
       for (const [format, label] of Object.entries(exportFormats)) {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = 'Download ' + label;
-        bindInvoiceDownload(button, invoice, name, format, batchStatus);
+        bindPoDownload(button, order, name, format, batchStatus);
         outcome.append(button, ' ');
       }
-      invoices.push({name, invoice});
+      orders.push({name, order});
     }
-    batchInvoices = invoices;
-    batchDownloadOptions.hidden = !invoices.length;
+    batchOrders = orders;
+    batchDownloadOptions.hidden = !orders.length;
     refreshBatchDownload();
-    batchStatus.textContent = invoices.length + ' of ' + rows.length + ' targets matched exactly';
+    batchStatus.textContent = orders.length + ' of ' + rows.length + ' targets matched exactly';
   } catch (error) {
     batchStatus.textContent = error.message;
   } finally {
@@ -872,14 +783,4 @@ batchGenerate.onclick = async () => {
     refreshBatchButton();
   }
 };
-</script>
-
-<script type="module">
-if (location.protocol === 'https:') {
-  document.getElementById('cloud-catalogs').hidden = false;
-  import('./saved-catalogs.js').catch(() => {
-    document.getElementById('cloud-status').textContent = 'Saved Catalogs could not connect to Firebase.';
-    document.getElementById('cloud-sign-in').disabled = true;
-  });
-}
 </script>
