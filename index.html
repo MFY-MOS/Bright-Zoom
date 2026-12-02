@@ -16,7 +16,7 @@
 </style>
 <main>
 <h1>Bright Zoom Invoice Matcher</h1>
-<p>Upload your Excel catalog, select a currency, and enter the invoice total. Each invoice uses 5–10 distinct products.</p>
+<p>Upload your Excel catalog, select a currency, and enter the invoice total. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
 <form id="form">
 <div class="controls">
 <label>Excel catalog<input id="file" type="file" accept=".xlsx"></label>
@@ -181,69 +181,26 @@ function readCatalog(buffer, report = {}) {
   return [...catalog.values()];
 }
 
-// Find the cheapest way to reach each remainder modulo the cheapest pack.
-function matchWholeCentPacks(products, target) {
-  if (!products.length || products.some(product => !product.wholeCent)) return null;
-  const cheapest = products.reduce((best, product) => product.cents(1) < best.cents(1) ? product : best);
-  const step = cheapest.cents(1);
-  if (step < 1 || step > 1024) return null;
-  const edges = new Map();
-  for (const product of products) {
-    const cost = product.cents(1);
-    const remainder = cost % step;
-    if (remainder && (!edges.has(remainder) || edges.get(remainder).cost > cost)) {
-      edges.set(remainder, { index: product.index, cost });
-    }
-  }
-  const distance = Array(step).fill(Infinity);
-  const visited = new Uint8Array(step);
-  const parents = Array(step);
-  distance[0] = 0;
-  const goal = target % step;
-  while (!visited[goal]) {
-    let next = -1;
-    for (let i = 0; i < step; i++) {
-      if (!visited[i] && distance[i] <= target && (next < 0 || distance[i] < distance[next])) next = i;
-    }
-    if (next < 0) return [];
-    visited[next] = 1;
-    for (const [remainder, edge] of edges) {
-      const destination = (next + remainder) % step;
-      const sum = distance[next] + edge.cost;
-      if (sum < distance[destination]) {
-        distance[destination] = sum;
-        parents[destination] = { from: next, edge };
-      }
-    }
-  }
-  const lines = new Map();
-  for (let remainder = goal; remainder !== 0;) {
-    const { from, edge } = parents[remainder];
-    const line = lines.get(edge.index) || { index: edge.index, packs: 0, cents: 0 };
-    line.packs++;
-    line.cents += edge.cost;
-    lines.set(edge.index, line);
-    remainder = from;
-  }
-  const extra = (target - distance[goal]) / step;
-  if (extra) lines.set(cheapest.index, { index: cheapest.index, packs: extra, cents: extra * step });
-  return [...lines.values()];
-}
-
 function solve(catalog, currency, target, previous = '') {
   const minimumProducts = 5;
   const maximumProducts = 10;
   const deadline = Date.now() + 4500;
+  const minimumLine = Math.ceil(target * 5 / 100);
+  const maximumLine = Math.floor(target * 30 / 100);
+  const maximumTopTwo = Math.floor(target * 55 / 100);
+  const lower = BigInt(minimumLine);
+  const upper = BigInt(maximumLine);
   const products = catalog.map((product, index) => {
     const [digits, denominator] = decimal(product[currency]);
     const numerator = digits * BigInt(product.pack) * 100n;
     // Round once on the entire line, with positive half cents rounded up.
     const cents = packs => Number((2n * numerator * BigInt(packs) + denominator) / (2n * denominator));
-    const max = Number(((2n * BigInt(target) + 1n) * denominator - 1n) / (2n * numerator));
-    return { index, cents, max, rate: Number(numerator) / Number(denominator), wholeCent: numerator % denominator === 0n };
-  }).filter(product => product.max >= 1);
+    const min = Math.max(1, Number(((2n * lower - 1n) * denominator + 2n * numerator - 1n) / (2n * numerator)));
+    const max = Number(((2n * upper + 1n) * denominator - 1n) / (2n * numerator));
+    return { index, cents, min, max, rate: Number(numerator) / Number(denominator) };
+  }).filter(product => product.max >= product.min);
   if (products.length < minimumProducts) return {};
-  const cheapest = products.map(product => product.cents(1)).sort((a, b) => a - b).slice(0, minimumProducts);
+  const cheapest = products.map(product => product.cents(product.min)).sort((a, b) => a - b).slice(0, minimumProducts);
   if (cheapest.reduce((sum, price) => sum + price, 0) > target) return {};
   for (let i = products.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -257,6 +214,8 @@ function solve(catalog, currency, target, previous = '') {
   const limitReached = () => ++operations > 1700000 || ((operations & 1023) === 0 && Date.now() > deadline);
   const accept = lines => {
     if (lines.length < minimumProducts || lines.length > maximumProducts) return;
+    const values = lines.map(line => line.cents).sort((a, b) => b - a);
+    if (values[0] > maximumLine || values.at(-1) < minimumLine || values[0] + values[1] > maximumTopTwo) return;
 
     const key = signature(lines);
     if (key !== previous) return { lines, key };
@@ -266,82 +225,79 @@ function solve(catalog, currency, target, previous = '') {
 
   const quantitiesPerProduct = Math.min(32, Math.max(1, Math.floor(100000 / Math.max(products.length, 1))));
 
-  const wholeCentMatch = matchWholeCentPacks(products, target);
-  if (wholeCentMatch && !wholeCentMatch.length) return {};
-
-  // Index candidate finishing lines at both low and high pack quantities.
+  // Sample each product over the permitted line-value interval.
   for (const product of products) {
-    const count = Math.min(product.max, quantitiesPerProduct);
-    for (let sample = 0; sample < count * 2; sample++) {
-      const packs = sample < count ? sample + 1 : 1 + Math.floor(Math.random() * product.max);
+    const available = product.max - product.min + 1;
+    const count = Math.min(available, quantitiesPerProduct * 2);
+    for (let sample = 0; sample < count; sample++) {
+      const packs = available === count ? product.min + sample :
+        product.min + Math.floor((sample + Math.random()) * available / count);
       const cents = product.cents(packs);
-      if (cents > 0 && (singles.size < 150000 || singles.has(cents))) {
-        singles.set(cents, { index: product.index, packs, cents });
+      if (singles.size < 150000 || singles.has(cents)) {
+        singles.set(cents, {index: product.index, packs, cents});
       }
     }
   }
 
   const sampled = [...singles.values()];
-  const affordable = products.filter(product => product.cents(1) <= target / minimumProducts);
-  const cheap = affordable.filter(product => product.cents(1) <= target / (maximumProducts * 2));
-  const roundUp = cheap.filter(product => product.cents(1) - product.rate > 0.2);
-  const roundDown = cheap.filter(product => product.rate - product.cents(1) > 0.2);
   const randomItem = list => list[Math.floor(Math.random() * list.length)];
-  for (let attempt = 0; sampled.length && attempt < 90000; attempt++) {
-    if ((attempt & 1023) === 0 && Date.now() > deadline) return incomplete();
-    const count = minimumProducts + Math.floor(Math.random() * (maximumProducts - minimumProducts + 1));
-    const finishingLines = attempt % 2 ? 1 : 2;
+  for (let attempt = 0; sampled.length && attempt < 45000; attempt++) {
+    if ((attempt & 255) === 0 && Date.now() > deadline) return incomplete();
+    const maxCount = Math.min(products.length, maximumProducts);
+    const count = attempt % 4 === 0 ? maxCount : minimumProducts + Math.floor(Math.random() * (maxCount - minimumProducts + 1));
+    const roundingPreference = attempt % 3 - 1;
     const lines = [];
     const used = new Set();
     let remaining = target;
-    const bias = attempt % 3 === 0 ? roundUp : attempt % 3 === 1 ? roundDown : [];
-    const pool = bias.length >= maximumProducts ? bias :
-      cheap.length >= maximumProducts && attempt % 4 !== 0 ? cheap : affordable;
-    if (!pool.length) break;
-    for (let draw = 0; draw < count * 3 && lines.length < count - finishingLines; draw++) {
-      const product = randomItem(pool);
+    for (let draw = 0; draw < count * 3 && lines.length < count - 2; draw++) {
+      const product = randomItem(products);
       if (used.has(product.index)) continue;
-      const max = Math.min(4, product.max, Math.max(1, Math.floor(remaining / (count - lines.length) / product.rate)));
-      const packs = pool === bias ? 1 : 1 + Math.floor(Math.random() * max);
-      const cents = product.cents(packs);
-      if (cents >= remaining || cents <= 0) continue;
+      const slots = count - lines.length;
+      const desired = Math.round(remaining / slots * (0.7 + Math.random() * 0.6));
+      let packs = Math.max(product.min, Math.min(product.max, Math.round(desired / product.rate)));
+      let cents = product.cents(packs);
+      if (roundingPreference) {
+        const last = Math.min(product.max, packs + 8);
+        for (let option = packs + 1; option <= last; option++) {
+          const value = product.cents(option);
+          if ((value - option * product.rate - (cents - packs * product.rate)) * roundingPreference > 0.02) {
+            packs = option;
+            cents = value;
+          }
+        }
+      }
+      if (remaining - cents < (slots - 1) * minimumLine || remaining - cents > (slots - 1) * maximumLine) continue;
       lines.push({index: product.index, packs, cents});
       used.add(product.index);
       remaining -= cents;
     }
-    if (lines.length !== count - finishingLines) continue;
-    if (finishingLines === 2) {
+    if (lines.length !== count - 2) continue;
+    for (let trial = 0; trial < 24; trial++) {
       const line = randomItem(sampled);
-      if (line.cents >= remaining || used.has(line.index)) continue;
-      lines.push(line);
-      used.add(line.index);
-      remaining -= line.cents;
+      const remainder = remaining - line.cents;
+      if (remainder < minimumLine || remainder > maximumLine || used.has(line.index)) continue;
+      let final = singles.get(remainder);
+      if (!final || final.index === line.index || used.has(final.index)) {
+        const product = randomItem(products);
+        const packs = Math.round(remainder / product.rate);
+        if (packs < product.min || packs > product.max || used.has(product.index) ||
+            product.index === line.index || product.cents(packs) !== remainder) continue;
+        final = {index: product.index, packs, cents: remainder};
+      }
+      const result = accept([...lines, line, final]);
+      if (result) return result;
     }
-    let final = singles.get(remaining);
-    if (!final || used.has(final.index)) {
-      const product = randomItem(products);
-      const packs = Math.round(remaining / product.rate);
-      if (packs < 1 || packs > product.max || used.has(product.index) || product.cents(packs) !== remaining) continue;
-      final = {index: product.index, packs, cents: remaining};
-    }
-    const result = accept([...lines, final]);
-    if (result) return result;
-  }
-
-  if (wholeCentMatch) {
-    const result = accept(wholeCentMatch);
-    if (result) return result;
   }
 
   // Keep separate totals for each line count. Descending counts ensure
   // every option extends a combination from earlier products only.
   const states = Array.from({length: maximumProducts}, () => new Map());
-  states[0].set(0, null);
+  states[0].set('0', {sum: 0, largest: 0, second: 0});
   let stateCount = 1;
   for (const product of products) {
     const options = [];
     let last = 0;
-    for (let packs = 1; packs <= product.max; packs++) {
+    for (let packs = product.min; packs <= product.max; packs++) {
       if (limitReached()) return incomplete();
       const cents = product.cents(packs);
       if (cents === last) continue;
@@ -349,19 +305,24 @@ function solve(catalog, currency, target, previous = '') {
       last = cents;
     }
     for (let count = maximumProducts - 1; count >= 0; count--) {
-      for (const [sum, parent] of states[count]) {
+      for (const parent of states[count].values()) {
         for (const line of options) {
           if (limitReached()) return incomplete();
-          const total = sum + line.cents;
+          const total = parent.sum + line.cents;
           if (total > target) break;
+          const largest = Math.max(parent.largest, line.cents);
+          const second = Math.max(parent.second, Math.min(parent.largest, line.cents));
+          if (largest + second > maximumTopTwo) continue;
           if (total === target && count + 1 >= minimumProducts) {
             const lines = [line];
-            for (let node = parent; node; node = node.parent) lines.push(node.line);
+            for (let node = parent; node.line; node = node.parent) lines.push(node.line);
             const result = accept(lines);
             if (result) return result;
-          } else if (total < target && count + 1 < maximumProducts && !states[count + 1].has(total)) {
+          } else if (total < target && count + 1 < maximumProducts) {
+            const key = total + ':' + largest + ':' + second;
+            if (states[count + 1].has(key)) continue;
             if (++stateCount > 250000) return incomplete();
-            states[count + 1].set(total, {parent, line});
+            states[count + 1].set(key, {sum: total, largest, second, parent, line});
           }
         }
       }
@@ -563,7 +524,7 @@ form.addEventListener('submit', event => {
     if (!data.lines) {
       status.textContent = data.error || (data.limited
         ? 'The search reached its limit before finding a match. Generate again to try a different search order.'
-        : 'No exact match with 5–10 products was found for this target.');
+        : 'No exact match meets the draft rules for this target.');
       return;
     }
     lines.replaceChildren();
@@ -720,7 +681,7 @@ async function invoicePdf(rows, name) {
   async function newPage() {
     page = doc.addPage([pageWidth, pageHeight]);
     y = pageHeight - margin;
-    await draw('Bright Zoom Invoice', margin, y - 15, bold, 19);
+    await draw('Bright Zoom Invoice Draft', margin, y - 15, bold, 19);
     y -= 27;
     for (const line of wrap(name, tableWidth, regular, 10)) {
       await draw(line, margin, y - 10, regular, 10);
@@ -879,7 +840,7 @@ batchGenerate.onclick = async () => {
         batchWorker.postMessage({catalog: products, currency: code, target: cents});
       });
       if (!result.lines) {
-        outcome.textContent = result.error || (result.limited ? 'Search limit reached' : 'No exact match');
+        outcome.textContent = result.error || (result.limited ? 'Search limit reached' : 'No exact match under draft rules');
         continue;
       }
       const baseName = invoiceFilename(entry.name, 'invoice-row-' + entry.row);
