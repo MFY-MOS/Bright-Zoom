@@ -125,6 +125,55 @@ function readCatalog(buffer) {
   return [...catalog.values()];
 }
 
+// Find the cheapest way to reach each remainder modulo the cheapest pack.
+function matchWholeCentPacks(products, target) {
+  if (!products.length || products.some(product => !product.wholeCent)) return null;
+  const cheapest = products.reduce((best, product) => product.cents(1) < best.cents(1) ? product : best);
+  const step = cheapest.cents(1);
+  if (step < 1 || step > 1024) return null;
+  const edges = new Map();
+  for (const product of products) {
+    const cost = product.cents(1);
+    const remainder = cost % step;
+    if (remainder && (!edges.has(remainder) || edges.get(remainder).cost > cost)) {
+      edges.set(remainder, { index: product.index, cost });
+    }
+  }
+  const distance = Array(step).fill(Infinity);
+  const visited = new Uint8Array(step);
+  const parents = Array(step);
+  distance[0] = 0;
+  const goal = target % step;
+  while (!visited[goal]) {
+    let next = -1;
+    for (let i = 0; i < step; i++) {
+      if (!visited[i] && distance[i] <= target && (next < 0 || distance[i] < distance[next])) next = i;
+    }
+    if (next < 0) return [];
+    visited[next] = 1;
+    for (const [remainder, edge] of edges) {
+      const destination = (next + remainder) % step;
+      const sum = distance[next] + edge.cost;
+      if (sum < distance[destination]) {
+        distance[destination] = sum;
+        parents[destination] = { from: next, edge };
+      }
+    }
+  }
+  const lines = new Map();
+  for (let remainder = goal; remainder !== 0;) {
+    const { from, edge } = parents[remainder];
+    const line = lines.get(edge.index) || { index: edge.index, packs: 0, cents: 0 };
+    line.packs++;
+    line.cents += edge.cost;
+    lines.set(edge.index, line);
+    remainder = from;
+  }
+  const extra = (target - distance[goal]) / step;
+  if (extra) lines.set(cheapest.index, { index: cheapest.index, packs: extra, cents: extra * step });
+  return [...lines.values()];
+}
+
 function solve(catalog, currency, target, previous = '') {
   const deadline = Date.now() + 4500;
   const products = catalog.map((product, index) => {
@@ -133,7 +182,7 @@ function solve(catalog, currency, target, previous = '') {
     // Round once on the entire line, with positive half cents rounded up.
     const cents = packs => Number((2n * numerator * BigInt(packs) + denominator) / (2n * denominator));
     const max = Number(((2n * BigInt(target) + 1n) * denominator - 1n) / (2n * numerator));
-    return { index, cents, max };
+    return { index, cents, max, wholeCent: numerator % denominator === 0n };
   }).filter(product => product.max >= 1);
   for (let i = products.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -177,6 +226,60 @@ function solve(catalog, currency, target, previous = '') {
     }
   }
 
+  const wholeCentMatch = matchWholeCentPacks(products, target);
+  if (wholeCentMatch) {
+    if (!wholeCentMatch.length) return {};
+    const result = accept(wholeCentMatch);
+    if (result) return result;
+  }
+
+  // Sample larger quantities across the full catalog before the bounded search.
+  for (const product of products) {
+    for (let trial = 0; trial < Math.min(32, product.max - 32); trial++) {
+      const packs = 33 + Math.floor(Math.random() * (product.max - 32));
+      const cents = product.cents(packs);
+      const other = singles.get(target - cents);
+      if (other && other.index !== product.index) {
+        const result = accept([other, { index: product.index, packs, cents }]);
+        if (result) return result;
+      }
+      if (cents > 0) singles.set(cents, { index: product.index, packs, cents });
+    }
+  }
+
+  // Fractional pack prices can require several independently rounded lines.
+  const sampled = [...singles.values()];
+  const small = products.filter(product => product.cents(1) <= target / 32);
+  for (let attempt = 0; sampled.length && small.length && !wholeCentMatch && attempt < 150000; attempt++) {
+    const lines = [];
+    const used = new Set();
+    let remaining = target;
+    if ((attempt & 1023) === 0 && Date.now() > deadline) return incomplete();
+    const count = 2 + (attempt % 23);
+    for (let i = 0; i < count; i++) {
+      const product = small[Math.floor(Math.random() * small.length)];
+      if (used.has(product.index)) continue;
+      const packs = 1 + Math.floor(Math.random() * Math.min(4, product.max));
+      const cents = product.cents(packs);
+      if (cents <= 0 || cents >= remaining) break;
+      lines.push({ index: product.index, packs, cents });
+      used.add(product.index);
+      remaining -= cents;
+      const final = singles.get(remaining);
+      if (final && !used.has(final.index)) {
+        const result = accept([...lines, final]);
+        if (result) return result;
+      }
+    }
+    if (lines.length < 2) continue;
+    const pair = sampled[Math.floor(Math.random() * sampled.length)];
+    const final = singles.get(remaining - pair.cents);
+    if (final && final.index !== pair.index && !used.has(pair.index) && !used.has(final.index)) {
+      const result = accept([...lines, pair, final]);
+      if (result) return result;
+    }
+  }
+
   // Each iteration uses only states from earlier products, so every product
   // appears on one invoice line and its full quantity is rounded together.
   for (const product of products) {
@@ -209,7 +312,6 @@ function solve(catalog, currency, target, previous = '') {
   }
   return repeated || {};
 }
-
 </script>
 <script>
 const byId = id => document.getElementById(id);
