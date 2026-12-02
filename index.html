@@ -44,6 +44,17 @@
 <table><thead><tr><th>Excel row</th><th>Target</th><th>Currency</th><th>Output filename (without extension)</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
 </div>
 </section>
+<section id="cloud-catalogs" hidden>
+<h2>Saved Catalogs</h2>
+<div class="controls">
+<button id="cloud-sign-in" type="button">Sign in with Google</button>
+<button id="cloud-sign-out" type="button" hidden>Sign out</button>
+<label>Saved catalog<select id="cloud-catalog" disabled><option value="">Select a saved catalog</option></select></label>
+<label hidden>New catalog name<input id="cloud-name" maxlength="100"></label>
+<button id="cloud-save" type="button" hidden>Save loaded catalog</button>
+</div>
+<p id="cloud-status" role="status"></p>
+</section>
 </main>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -382,12 +393,22 @@ function refreshBatchButton() {
 }
 let selection = 0;
 
-function showCatalog(record, saved) {
+let activeCatalogSource;
+async function restoreLocalAfterSignOut() {
+  const current = selection;
+  try {
+    const record = await catalogStorage('get');
+    if (record && current === selection) showCatalog(record, true);
+  } catch {}
+}
+
+function showCatalog(record, saved, source = 'local') {
+  activeCatalogSource = source;
   catalog = record?.products;
   lastRequest = lastKey = null;
   catalogInfo.textContent = record
     ? record.name + ' · ' + catalog.length.toLocaleString('en-US') + ' products loaded. ' +
-      (saved ? 'Saved in this browser.' : 'Available for this session.')
+      (source === 'cloud' ? 'Loaded from Firebase.' : saved ? 'Saved in this browser.' : 'Available for this session.')
     : '';
   const warning = byId('catalog-warning');
   const report = record?.report;
@@ -395,7 +416,7 @@ function showCatalog(record, saved) {
   warning.textContent = warning.hidden ? '' : report.skipped.toLocaleString('en-US') +
     ' product rows skipped. Check the minimum quantity and cached USD and HKD sale prices. Excel rows: ' +
     report.firstRows.join(', ') + (report.skipped > report.firstRows.length ? ', …' : '.');
-  forget.hidden = !record;
+  forget.hidden = !record || source === 'cloud';
   clearResult();
 }
 
@@ -836,4 +857,14 @@ batchGenerate.onclick = async () => {
     refreshBatchButton();
   }
 };
+</script>
+
+<script type="module">
+if (location.protocol === 'https:') {
+  document.getElementById('cloud-catalogs').hidden = false;
+  import('./saved-catalogs.js').catch(() => {
+    document.getElementById('cloud-status').textContent = 'Saved Catalogs could not connect to Firebase.';
+    document.getElementById('cloud-sign-in').disabled = true;
+  });
+}
 </script>
