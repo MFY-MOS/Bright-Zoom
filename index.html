@@ -22,6 +22,7 @@
 <button id="generate" disabled>Generate</button>
 </div>
 <p id="catalog-info" aria-live="polite"></p>
+<p id="catalog-warning" role="status" hidden></p>
 <button id="forget" type="button" hidden>Forget catalog</button>
 <p id="status" role="status"></p>
 </form>
@@ -117,8 +118,8 @@ function decimal(value) {
   return scale < 0 ? [digits * 10n ** BigInt(-scale), 1n] : [digits, 10n ** BigInt(scale)];
 }
 
-function readCatalog(buffer) {
-  const book = XLSX.read(buffer, { type: 'array' });
+function readCatalog(buffer, report = {}) {
+  const book = XLSX.read(buffer, { type: 'array', dense: true, sheets: SHEET, cellHTML: false, cellText: false });
   const sheet = book.Sheets[SHEET];
   if (!sheet) throw new Error('The workbook must contain a sheet named ' + SHEET + '.');
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
@@ -127,20 +128,31 @@ function readCatalog(buffer) {
   if (header < 0) throw new Error('The Bright Zoom pricing headers were not found.');
   const columns = fields.map(field => rows[header].indexOf(field));
   const catalog = new Map();
-  for (const [offset, row] of rows.slice(header + 1).entries()) {
+  const firstRows = [];
+  let skipped = 0;
+  let productRows = 0;
+  const firstExcelRow = XLSX.utils.decode_range(sheet['!ref']).s.r + 1;
+  for (let index = header + 1; index < rows.length; index++) {
+    const row = rows[index];
     const [name, supplier, unit, terms, usd, hkd] = columns.map(column => row[column]);
-    if (!name) continue;
-    const minimum = String(terms).match(/^(?:At|From|Min\.)\s+([\d,]+)\s/i);
+    if (!String(name ?? '').trim()) continue;
+    if (++productRows > 100000) throw new Error('This worksheet exceeds 100,000 product rows.');
+    const minimum = String(terms ?? '').trim().match(/^(?:(?:At|From|Min\.?|Minimum|MOQ)\s*[:=]?\s*)?(\d{1,3}(?:,\d{3})+|\d+)(?:\s|$)/i);
     const pack = minimum && Number(minimum[1].replaceAll(',', ''));
     if (!Number.isSafeInteger(pack) || pack < 1 || !Number.isFinite(usd) || !Number.isFinite(hkd) || usd <= 0 || hkd <= 0) {
-      throw new Error('Check the minimum quantity and cached sale prices on Excel row ' + (header + offset + 2) + '.');
+      skipped++;
+      if (firstRows.length < 10) firstRows.push(firstExcelRow + index);
+      continue;
     }
     const key = JSON.stringify([name, supplier, unit]);
     if (!catalog.has(key) || pack < catalog.get(key).pack) {
       catalog.set(key, { name, supplier, unit, pack, USD: String(usd), HKD: String(hkd) });
     }
   }
-  if (!catalog.size) throw new Error('The worksheet has no product rows.');
+  if (!catalog.size) throw new Error(skipped
+    ? 'No products could be imported. Check the minimum quantity and cached USD and HKD sale prices on Excel row ' + firstRows[0] + '.'
+    : 'The worksheet has no product rows.');
+  Object.assign(report, {skipped, firstRows});
   return [...catalog.values()];
 }
 
@@ -220,9 +232,11 @@ function solve(catalog, currency, target, previous = '') {
   };
   const incomplete = () => repeated || { limited: true };
 
+  const quantitiesPerProduct = Math.min(32, Math.max(1, Math.floor(100000 / Math.max(products.length, 1))));
+
   // Try pairs across the full catalog before searching longer combinations.
   for (const product of products) {
-    const count = Math.min(product.max, 32);
+    const count = Math.min(product.max, quantitiesPerProduct);
     for (let packs = 1; packs <= count; packs++) {
       const cents = product.cents(packs);
       const other = singles.get(target - cents);
@@ -234,7 +248,7 @@ function solve(catalog, currency, target, previous = '') {
     }
     for (let packs = 1; packs <= count; packs++) {
       const cents = product.cents(packs);
-      if (cents > 0) singles.set(cents, { index: product.index, packs, cents });
+      if (cents > 0 && (singles.size < 150000 || singles.has(cents))) singles.set(cents, { index: product.index, packs, cents });
     }
   }
 
@@ -254,15 +268,15 @@ function solve(catalog, currency, target, previous = '') {
 
   // Sample larger quantities across the full catalog before the bounded search.
   for (const product of products) {
-    for (let trial = 0; trial < Math.min(32, product.max - 32); trial++) {
-      const packs = 33 + Math.floor(Math.random() * (product.max - 32));
+    for (let trial = 0; trial < Math.min(quantitiesPerProduct, product.max - quantitiesPerProduct); trial++) {
+      const packs = quantitiesPerProduct + 1 + Math.floor(Math.random() * (product.max - quantitiesPerProduct));
       const cents = product.cents(packs);
       const other = singles.get(target - cents);
       if (other && other.index !== product.index) {
         const result = accept([other, { index: product.index, packs, cents }]);
         if (result) return result;
       }
-      if (cents > 0) singles.set(cents, { index: product.index, packs, cents });
+      if (cents > 0 && (singles.size < 150000 || singles.has(cents))) singles.set(cents, { index: product.index, packs, cents });
     }
   }
 
@@ -374,6 +388,12 @@ function showCatalog(record, saved) {
     ? record.name + ' · ' + catalog.length.toLocaleString('en-US') + ' products loaded. ' +
       (saved ? 'Saved in this browser.' : 'Available for this session.')
     : '';
+  const warning = byId('catalog-warning');
+  const report = record?.report;
+  warning.hidden = !report?.skipped;
+  warning.textContent = warning.hidden ? '' : report.skipped.toLocaleString('en-US') +
+    ' product rows skipped. Check the minimum quantity and cached USD and HKD sale prices. Excel rows: ' +
+    report.firstRows.join(', ') + (report.skipped > report.firstRows.length ? ', …' : '.');
   forget.hidden = !record;
   clearResult();
 }
@@ -388,12 +408,46 @@ function clearResult() {
   status.textContent = '';
 }
 
-try {
-  const saved = JSON.parse(localStorage.getItem(storageKey));
-  if (saved?.products?.length) showCatalog(saved, true);
-} catch {
-  status.textContent = 'Browser storage is unavailable. Upload a catalog to use it in this session.';
+const catalogDatabase = new Promise((resolve, reject) => {
+  try {
+    const request = indexedDB.open('bright-zoom', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('catalog');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('Browser storage is busy.'));
+  } catch (error) {
+    reject(error);
+  }
+});
+
+async function catalogStorage(method, record) {
+  const db = await catalogDatabase;
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('catalog', method === 'get' ? 'readonly' : 'readwrite');
+    const store = transaction.objectStore('catalog');
+    const request = method === 'put' ? store.put(record, 'current') : store[method]('current');
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error);
+  });
 }
+
+async function restoreCatalog() {
+  try {
+    const saved = await catalogStorage('get');
+    if (!selection && saved?.products?.length) showCatalog(saved, true);
+    if (saved || selection) return;
+  } catch {
+    if (selection) return;
+  }
+  try {
+    const legacy = JSON.parse(localStorage.getItem(storageKey));
+    if (legacy?.products?.length) showCatalog(legacy, true);
+  } catch {
+    status.textContent = 'Browser storage is unavailable. Upload a catalog to use it in this session.';
+  }
+}
+
+restoreCatalog();
 
 file.addEventListener('change', async () => {
   const workbook = file.files[0];
@@ -403,15 +457,19 @@ file.addEventListener('change', async () => {
   clearResult();
   status.textContent = 'Reading catalog…';
   try {
-    const record = { name: workbook.name, products: readCatalog(await workbook.arrayBuffer()) };
+    const buffer = await workbook.arrayBuffer();
     if (current !== selection) return;
-    loading = false;
+    const report = {};
+    const record = { name: workbook.name, products: readCatalog(buffer, report), report };
     let saved = true;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(record));
+      await catalogStorage('put', record);
+      try { localStorage.removeItem(storageKey); } catch {}
     } catch {
       saved = false;
     }
+    if (current !== selection) return;
+    loading = false;
     showCatalog(record, saved);
     if (!saved) status.textContent = 'This catalog could not be saved. An earlier saved catalog may return when you reopen the page.';
   } catch (error) {
@@ -424,19 +482,19 @@ file.addEventListener('change', async () => {
   }
 });
 
-forget.onclick = () => {
-  selection++;
+forget.onclick = async () => {
+  const current = ++selection;
   loading = false;
   file.value = '';
-  let removed = true;
-  try {
-    localStorage.removeItem(storageKey);
-  } catch {
-    removed = false;
-  }
   showCatalog(null);
-  if (!removed) status.textContent = 'The catalog was cleared from this page. Browser storage could not be cleared.';
+  let removed = true;
+  try { localStorage.removeItem(storageKey); } catch { removed = false; }
+  try { await catalogStorage('delete'); } catch { removed = false; }
+  if (!removed && current === selection) {
+    status.textContent = 'The catalog was cleared from this page. Browser storage could not be cleared.';
+  }
 };
+
 currency.addEventListener('change', clearResult);
 target.addEventListener('input', clearResult);
 
