@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bright Zoom PO Generator</title>
+<title>PO Generator</title>
 <style>
 :root{font:16px system-ui,sans-serif;color:#182527;background:#eef3f2;color-scheme:light}
 *{box-sizing:border-box} main{max-width:1080px;margin:auto;padding:56px 22px}h1{font-size:clamp(1.8rem,4vw,2.6rem);margin:0}p{line-height:1.5}form,section{background:white;border:1px solid #d1ddda;border-radius:14px;padding:24px;margin-top:24px}
@@ -15,7 +15,7 @@
 .batch-format-controls input{min-height:auto;accent-color:#075b50}
 </style>
 <main>
-<h1>Bright Zoom PO Generator</h1>
+<h1>PO Generator</h1>
 <p>Upload your Excel price list for this session, select a currency, and enter the PO total. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
 <form id="form">
 <div class="controls">
@@ -38,7 +38,7 @@
 <p>Upload an Excel file with target amounts in column A and filenames in column B on the first worksheet. The first row can be a header. Column C is optional. Enter USD or HKD for each row, or leave it blank to use the currency selected above.</p>
 <div class="controls">
 <label>Batch targets<input id="batch-file" type="file" accept=".xlsx,.xls"></label>
-<a class="button" id="batch-template" href="bright-zoom-batch-template.xlsx" download>Download Excel template</a>
+<a class="button" id="batch-template" href="batch-template.xlsx" download>Download Excel template</a>
 <button id="batch-generate" type="button" disabled>Generate batch</button>
 
 </div>
@@ -119,8 +119,6 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
 </script>
 <script id="core" type="text/plain">
-const SHEET = 'Zoom Bright Price Catalog';
-
 function decimal(value) {
   const match = String(value).match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i);
   if (!match) throw new Error('Expected a positive numeric price.');
@@ -131,13 +129,19 @@ function decimal(value) {
 }
 
 function readCatalog(buffer, report = {}) {
-  const book = XLSX.read(buffer, { type: 'array', dense: true, sheets: SHEET, cellHTML: false, cellText: false });
-  const sheet = book.Sheets[SHEET];
-  if (!sheet) throw new Error('The workbook must contain a sheet named ' + SHEET + '.');
-  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
+  const book = XLSX.read(buffer, { type: 'array', dense: true, cellHTML: false, cellText: false });
   const fields = ['Product', 'Supplier', 'Listed unit', 'Order terms', 'Sale USD', 'Sale HKD'];
-  const header = rows.findIndex(row => fields.every(field => row.includes(field)));
-  if (header < 0) throw new Error('The Bright Zoom pricing headers were not found.');
+  for (const name of book.SheetNames) {
+    const sheet = book.Sheets[name];
+    if (!sheet?.['!ref']) continue;
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
+    const header = rows.findIndex(row => fields.every(field => row.includes(field)));
+    if (header >= 0) return readPriceRows(sheet, rows, header, fields, report);
+  }
+  throw new Error('No worksheet has the required price-list headers: ' + fields.join(', ') + '.');
+}
+
+function readPriceRows(sheet, rows, header, fields, report) {
   const columns = fields.map(field => rows[header].indexOf(field));
   const catalog = new Map();
   const firstRows = [];
@@ -420,7 +424,7 @@ form.addEventListener('submit', event => {
     return;
   }
   const code = currency.value;
-  const outputName = poFilename(byId('filename').value, 'bright-zoom-po-' + code);
+  const outputName = poFilename(byId('filename').value, 'po-' + code);
   const request = code + ':' + cents;
   const previous = request === lastRequest ? lastKey : '';
   generate.disabled = true;
@@ -592,7 +596,7 @@ async function poPdf(rows, name) {
   async function newPage() {
     page = doc.addPage([pageWidth, pageHeight]);
     y = pageHeight - margin;
-    await draw('Bright Zoom Purchase Order Draft', margin, y - 15, bold, 19);
+    await draw('Purchase Order Draft', margin, y - 15, bold, 19);
     y -= 27;
     for (const line of wrap(name, tableWidth, regular, 10)) {
       await draw(line, margin, y - 10, regular, 10);
@@ -682,7 +686,7 @@ batchDownload.onclick = async () => {
     }
     const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE'});
     if (orders !== batchOrders) return;
-    saveFile(blob, 'bright-zoom-po-batch.zip');
+    saveFile(blob, 'po-batch.zip');
     batchStatus.textContent = 'ZIP downloaded · ' + formats.map(format => exportFormats[format]).join(', ');
   } catch {
     if (orders === batchOrders) batchStatus.textContent = 'Could not prepare the ZIP. Try downloading again.';
