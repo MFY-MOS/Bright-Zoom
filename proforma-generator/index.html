@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Create, preview and print a proforma invoice.">
+<title>Proforma Desk</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#172624;background:#edf2f0;--green:#155745;--line:#d8e2de;--muted:#516761}*{box-sizing:border-box}body{margin:0}.wrap{max-width:1460px;margin:auto;padding:0 clamp(16px,4vw,58px)}.top{background:#123a31;color:white}.top .wrap{min-height:68px;display:flex;align-items:center;gap:12px;font-weight:700;letter-spacing:-.02em}.mark{padding:7px 10px;border:1px solid #72a696;border-radius:9px;color:#c3e9d8}.intro{display:flex;justify-content:space-between;gap:20px;align-items:end;padding:34px 0 26px}h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,4vw,3rem);letter-spacing:-.065em;line-height:1.05}.intro p{margin-top:10px;color:var(--muted)}button,input,textarea,select{font:inherit}button{cursor:pointer;font-weight:650;border:1px solid var(--line);background:white;color:var(--green);border-radius:8px;padding:10px 14px}button:hover{background:#e4f2eb}button.primary{background:var(--green);color:white;border-color:var(--green);white-space:nowrap}button.primary:hover{background:#103e32}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #35866c;outline-offset:2px}.actions{display:flex;gap:8px;flex-wrap:wrap}.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.06fr);align-items:start;gap:22px;padding-bottom:40px}form{min-width:0;display:grid;gap:14px}.card,.preview{background:white;border:1px solid var(--line);border-radius:14px;padding:20px}.card h2{font-size:1.12rem;margin-bottom:14px;letter-spacing:-.025em}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.full{grid-column:1/-1}label{display:grid;gap:5px;font-weight:650;font-size:.875rem;min-width:0}input,textarea,select{width:100%;min-width:0;padding:9px 10px;border:1px solid #c9d7d1;border-radius:7px;background:#fbfdfc;color:#172624;font-weight:400;line-height:1.3}textarea{resize:vertical}.item{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,.7fr) minmax(0,1fr) auto;gap:8px;align-items:end;margin-bottom:12px}.remove{padding:8px 10px}.remove:disabled{opacity:.36;cursor:default}.preview{position:sticky;top:14px;background:#e2ebe6;padding:14px}.preview>h2{font-size:.875rem;color:#38574d;margin:0 0 12px 3px}.paper{min-height:620px;padding:clamp(17px,3vw,38px);background:white;box-shadow:0 3px 18px #193a2810;border-radius:4px;overflow-wrap:anywhere}.document-head{display:flex;justify-content:space-between;gap:14px;border-bottom:3px solid var(--green);padding-bottom:18px}.document-head h2{font-size:clamp(1.3rem,2.4vw,2rem);letter-spacing:-.05em;color:var(--green)}.meta{text-align:right;font-size:.86rem;color:var(--muted);line-height:1.5}.parties{margin:24px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.caption{font-size:.8rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--green);margin-bottom:5px}.address,.note{white-space:pre-wrap;font-size:.9rem;color:var(--muted);line-height:1.5}table{border-collapse:collapse;width:100%;font-size:.85rem;table-layout:fixed}th,td{padding:10px 5px;text-align:right;vertical-align:top;border-bottom:1px solid var(--line)}th{background:#e8f1ec;color:#154b3d}th:first-child,td:first-child{text-align:left;width:40%}th:nth-child(2){width:12%}.totals{margin:18px 0 22px auto;width:min(100%,270px);font-size:.9rem}.totals div{display:flex;justify-content:space-between;gap:12px;padding:5px 8px}.totals dd{margin:0;text-align:right}.grand{background:#e8f1ec;color:#143f33;font-weight:750;border-top:1px solid #bed3c9}.note-block{margin:15px 0}.footer{margin-top:30px;padding-top:12px;border-top:1px solid var(--line);font-size:.8rem;color:var(--muted)}#status{min-height:1.3em;color:var(--muted);font-size:.85rem;align-self:center}
+@media(max-width:940px){.layout{grid-template-columns:1fr}.preview{position:static}.paper{min-height:0}}
+@media(max-width:520px){.intro{align-items:start;flex-direction:column}.card{padding:14px}.item{grid-template-columns:1fr 1fr auto}.item label:first-child{grid-column:1/-1}.document-head{flex-direction:column}.meta{text-align:left}}
+@page{margin:15mm}@media print{body,.preview,.paper{background:white}.top,.intro,form,.preview>h2{display:none!important}.wrap,.layout,.preview,.paper{display:block;max-width:none;margin:0;padding:0;border:0;box-shadow:none;min-height:0}.preview{position:static}.document-head,.parties,.totals,.note-block,tr{break-inside:avoid}thead{display:table-header-group}*{print-color-adjust:exact}}
+</style>
+<script defer src="app.js"></script>
+</head>
+<body>
+<header class="top"><div class="wrap"><span class="mark" aria-hidden="true">PD</span> Proforma Desk</div></header>
+<main class="wrap">
+<div class="intro"><div><h1>Create a proforma invoice</h1><p>Enter your details and review the invoice before exporting.</p></div><div class="actions"><button id="example" type="button">Load sample</button><button id="reset" type="button">Clear</button><button class="primary" form="editor">Print / Save PDF</button></div></div>
+<div class="layout">
+<form id="editor">
+<section class="card"><h2>Invoice details</h2><div class="grid">
+<label>Invoice number<input name="number" required maxlength="60"></label>
+<label>Currency<select name="currency"></select></label>
+<label>Issue date<input type="date" name="issued" required></label>
+<label>Valid until (optional)<input type="date" name="valid"></label>
+</div></section>
+<section class="card"><h2>Seller and buyer</h2><div class="grid">
+<label>Seller name<input name="seller" required maxlength="160" placeholder="Your business name"></label>
+<label>Buyer name<input name="buyer" required maxlength="160" placeholder="Customer or company"></label>
+<label>Seller address and contact<textarea name="sellerInfo" rows="3" maxlength="800" placeholder="Address, email or tax ID"></textarea></label>
+<label>Buyer address and contact<textarea name="buyerInfo" rows="3" maxlength="800" placeholder="Address, email or tax ID"></textarea></label>
+</div></section>
+<section class="card"><h2>Line items</h2><div id="items"></div><button type="button" id="add">Add line item</button></section>
+<section class="card"><h2>Tax and terms</h2><div class="grid">
+<label>Discount (%)<input type="number" name="discount" min="0" max="100" step=".01"></label>
+<label>Tax (%)<input type="number" name="tax" min="0" max="100" step=".01"></label>
+<label class="full">Payment terms<textarea name="terms" rows="2" maxlength="1200" placeholder="Payment method, deposit or delivery terms"></textarea></label>
+<label class="full">Notes<textarea name="notes" rows="2" maxlength="1200"></textarea></label>
+</div></section>
+<p id="status" role="status"></p>
+</form>
+<aside class="preview" aria-label="Invoice preview"><h2>Live preview</h2><article class="paper">
+<div class="document-head"><h2>Proforma Invoice</h2><div class="meta"><div id="p-number"></div><div id="p-issued"></div><div id="p-valid"></div></div></div>
+<div class="parties"><div><p class="caption">From</p><h3 id="p-seller"></h3><p class="address" id="p-sellerInfo"></p></div><div><p class="caption">Bill to</p><h3 id="p-buyer"></h3><p class="address" id="p-buyerInfo"></p></div></div>
+<table><thead><tr><th scope="col">Description</th><th scope="col">Qty</th><th scope="col">Unit price</th><th scope="col">Amount</th></tr></thead><tbody id="p-items"></tbody></table>
+<dl class="totals"><div><dt>Subtotal</dt><dd id="p-subtotal"></dd></div><div id="discount-row"><dt id="discount-label">Discount</dt><dd id="p-discount"></dd></div><div id="tax-row"><dt id="tax-label">Tax</dt><dd id="p-tax"></dd></div><div class="grand"><dt>Total</dt><dd id="p-total"></dd></div></dl>
+<div class="note-block" id="terms-row"><p class="caption">Payment terms</p><p class="note" id="p-terms"></p></div>
+<div class="note-block" id="notes-row"><p class="caption">Notes</p><p class="note" id="p-notes"></p></div>
+<p class="footer">Proforma invoice · For quotation purposes</p>
+</article></aside>
+</div></main>
+<template id="item-template"><div class="item"><label>Description<input data-key="description" required maxlength="240" placeholder="Product or service"></label><label>Qty<input data-key="quantity" type="number" required min=".001" max="9999999" step=".001"></label><label>Unit price<input data-key="price" type="number" required min="0" max="99999999"></label><button class="remove" type="button" aria-label="Remove line item">×</button></div></template>
+</body></html>
