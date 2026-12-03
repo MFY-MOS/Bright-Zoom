@@ -13,18 +13,38 @@
 .batch-format-controls{align-items:center}
 .batch-format-controls label{display:inline-flex;align-items:center;gap:6px}
 .batch-format-controls input{min-height:auto;accent-color:#075b50}
+#price-list-mapping{margin-top:16px} #price-list-mapping summary{cursor:pointer;font-weight:650}
 </style>
 <main>
 <h1>PO Generator</h1>
-<p>Upload your Excel price list for this session, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
+<p>Upload your supplier price list for this session, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
 <form id="form">
 <div class="controls">
-<label>Excel price list<input id="file" type="file" accept=".xlsx"></label>
+<label>Price list<input id="file" type="file" accept=".xlsx,.xls,.csv"></label>
 <label>Currency<select id="currency"><option>USD</option><option>HKD</option></select></label>
 <label>Target amount<input id="target" inputmode="decimal" placeholder="1,000.00" required></label>
 <label>Buyer company<input id="buyer" maxlength="200" required placeholder="Purchasing company"></label>
 <button id="generate" disabled>Generate</button>
 </div>
+<details id="price-list-mapping" hidden>
+<summary>Price list column mapping</summary>
+<p>Review the detected fields or choose columns manually. A single price column needs a currency column or a default currency.</p>
+<div class="controls">
+<label>Worksheet<select id="map-sheet"></select></label>
+<label>Header row<input id="map-header" type="number" min="1" step="1"></label>
+<label>Product<select id="map-product"></select></label>
+<label>Supplier<select id="map-supplier"></select></label>
+<label>Listed unit<select id="map-unit"></select></label>
+<label>Units per pack / minimum<select id="map-pack"></select></label>
+<label>USD price<select id="map-USD"></select></label>
+<label>HKD price<select id="map-HKD"></select></label>
+<label>Single price column<select id="map-price"></select></label>
+<label>Currency column<select id="map-currency"></select></label>
+<label>Default price currency<select id="map-currency-default"><option value="">None</option><option>USD</option><option>HKD</option></select></label>
+<label>Price basis<select id="map-basis"><option value="auto">Detect from header</option><option value="unit">Per listed unit</option><option value="pack">Per pack</option></select></label>
+<button id="apply-price-mapping" type="button">Apply mapping</button>
+</div>
+</details>
 <p id="catalog-info" aria-live="polite"></p>
 <p id="catalog-warning" role="status" hidden></p>
 <p id="status" role="status"></p>
@@ -130,47 +150,142 @@ function decimal(value) {
   return scale < 0 ? [digits * 10n ** BigInt(-scale), 1n] : [digits, 10n ** BigInt(scale)];
 }
 
-function readCatalog(buffer, report = {}) {
-  const book = XLSX.read(buffer, { type: 'array', dense: true, cellHTML: false, cellText: false });
-  const fields = ['Product', 'Supplier', 'Listed unit', 'Order terms', 'Sale USD', 'Sale HKD'];
-  for (const name of book.SheetNames) {
-    const sheet = book.Sheets[name];
-    if (!sheet?.['!ref']) continue;
-    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
-    const header = rows.findIndex(row => fields.every(field => row.includes(field)));
-    if (header >= 0) return readPriceRows(sheet, rows, header, fields, report);
-  }
-  throw new Error('No worksheet has the required price-list headers: ' + fields.join(', ') + '.');
+function priceListWorkbook(buffer) {
+  return XLSX.read(buffer, {type:'array', dense:true, cellHTML:false, cellText:false});
 }
 
-function readPriceRows(sheet, rows, header, fields, report) {
-  const columns = fields.map(field => rows[header].indexOf(field));
+function priceListRows(book, name, preview) {
+  const sheet = book.Sheets[name];
+  if (!sheet?.['!ref']) return {rows:[], firstRow:1};
+  const range = XLSX.utils.decode_range(sheet['!ref']);
+  range.s.c = 0;
+  if (preview) range.e.r = Math.min(range.e.r, range.s.r + 99);
+  return {rows:XLSX.utils.sheet_to_json(sheet, {header:1, range, raw:true, blankrows:true}), firstRow:range.s.r + 1};
+}
+
+function detectPriceListColumns(row) {
+  const headings = row.map(value => String(value ?? '').trim().toLowerCase()
+    .replace(/hk\$/g, ' hkd ').replace(/us\$/g, ' usd ').replace(/[^a-z0-9]+/g, ' ').trim());
+  const pick = score => {
+    const ranks = headings.map(score);
+    const best = Math.max(0, ...ranks);
+    const index = ranks.indexOf(best);
+    return best && index === ranks.lastIndexOf(best) ? index : -1;
+  };
+  const same = pattern => pick(heading => pattern.test(heading) ? 1 : 0);
+  const priceScore = heading => /\b(ref|reference|retail|msrp|tax|total|discount|margin|shipping|old)\b/.test(heading) ? 0 :
+    /\b(sale|selling|wholesale|offer|quoted)\b/.test(heading) ? 3 :
+    /\b(price|rate|cost)\b/.test(heading) || /^(usd|hkd)$/.test(heading) ? 2 : 0;
+  const usd = /\busd\b|\bus dollars?\b/;
+  const hkd = /\bhkd\b|\bhong kong dollars?\b|\bhk dollars?\b/;
+  return {
+    product: pick(heading => /^(product|item)( name| description)?$/.test(heading) ? 3 :
+      /^(description|name|article|part name|material description|goods description)$/.test(heading) ? 2 :
+      /^(sku|item code|product code|part number|model)$/.test(heading) ? 1 : 0),
+    supplier: same(/^(supplier|vendor|seller|supplier name|vendor name|seller name)$/),
+    unit: same(/^(listed unit|unit|uom|unit of measure|unit type)$/),
+    pack: pick(heading => /^(order terms|moq|min(?:imum)?(?: order)? (?:qty|quantity|units)|min order|minimum order quantity)$/.test(heading) ? 2 :
+      /^(units per pack|pack size|pack quantity|pieces per pack|pcs per pack)$/.test(heading) ? 1 : 0),
+    USD: pick(heading => usd.test(heading) && !hkd.test(heading) ? priceScore(heading) : 0),
+    HKD: pick(heading => hkd.test(heading) && !usd.test(heading) ? priceScore(heading) : 0),
+    price: pick(heading => !usd.test(heading) && !hkd.test(heading) ? priceScore(heading) : 0),
+    currency: same(/^(currency|currency code|ccy|price currency|quote currency)$/),
+    defaultCurrency: '',
+    basis: 'auto'
+  };
+}
+
+function suggestedPriceList(book, onlySheet) {
+  let best;
+  for (const name of onlySheet ? [onlySheet] : book.SheetNames) {
+    const {rows, firstRow} = priceListRows(book, name, true);
+    for (const [index, row] of rows.entries()) {
+      const columns = detectPriceListColumns(row);
+      const hasPrice = columns.USD >= 0 || columns.HKD >= 0 || columns.price >= 0;
+      const ready = columns.product >= 0 && (columns.USD >= 0 || columns.HKD >= 0 ||
+        (columns.price >= 0 && columns.currency >= 0));
+      const score = Number(ready) * 20 + Number(hasPrice) * 5 + Number(columns.product >= 0) * 5 +
+        Number(columns.USD >= 0) + Number(columns.HKD >= 0);
+      if (!best || score > best.score) best = {name, headerRow:firstRow + index, columns, score, ready};
+    }
+  }
+  return best;
+}
+
+function priceListCurrency(value) {
+  const code = String(value ?? '').trim().toUpperCase();
+  if (/^(USD|US\$|US DOLLARS?)$/.test(code)) return 'USD';
+  if (/^(HKD|HK\$|HK DOLLARS?|HONG KONG DOLLARS?)$/.test(code)) return 'HKD';
+  return '';
+}
+
+function priceListAmount(value) {
+  const amount = String(value ?? '').trim().replace(/^(?:USD|HKD|US\$|HK\$|\$)\s*|\s*(?:USD|HKD)$/gi, '');
+  if (!/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(amount)) return '';
+  const number = Number(amount.replaceAll(',', ''));
+  return Number.isFinite(number) && number > 0 ? String(number) : '';
+}
+
+function readMappedPriceList(book, name, headerRow, columns, report = {}) {
+  const {rows, firstRow} = priceListRows(book, name);
+  const header = headerRow - firstRow;
+  if (!Number.isInteger(header) || header < 0 || header >= rows.length) throw new Error('Choose a valid header row.');
+  if (columns.product < 0 || (columns.USD < 0 && columns.HKD < 0 &&
+      (columns.price < 0 || (columns.currency < 0 && !columns.defaultCurrency)))) {
+    throw new Error('Select a product column and a price column with its currency.');
+  }
+  const mapped = ['product','supplier','unit','pack','USD','HKD','price','currency'].map(key => columns[key]).filter(index => index >= 0);
+  if (mapped.length !== new Set(mapped).size) throw new Error('Assign each column to only one field.');
+  const perPack = column => columns.basis === 'pack' || (columns.basis === 'auto' &&
+    /\b(?:per\s+(?:pack|carton|case)|pack\s+price|carton\s+price|case\s+price)\b|\/\s*(?:pack|case|carton)\b/i.test(String(rows[header][column] ?? '')));
   const catalog = new Map();
   const firstRows = [];
-  let skipped = 0;
-  let productRows = 0;
-  const firstExcelRow = XLSX.utils.decode_range(sheet['!ref']).s.r + 1;
+  let skipped = 0, productRows = 0;
   for (let index = header + 1; index < rows.length; index++) {
     const row = rows[index];
-    const [name, supplier, unit, terms, usd, hkd] = columns.map(column => row[column]);
-    if (!String(name ?? '').trim()) continue;
+    const text = column => String(row[column] ?? '').trim();
+    const name = text(columns.product);
+    if (!name) continue;
     if (++productRows > 100000) throw new Error('This worksheet exceeds 100,000 product rows.');
-    const minimum = String(terms ?? '').trim().match(/^(?:(?:At|From|Min\.?|Minimum|MOQ)\s*[:=]?\s*)?(\d{1,3}(?:,\d{3})+|\d+)\+?(?:\s|$)/i);
-    const unstated = /(?:^|·)\s*(?:MOQ|Quantity)\s+unstated\s*(?:·|$)/i.test(String(terms ?? ''));
-    const pack = minimum ? Number(minimum[1].replaceAll(',', '')) : (unstated ? 1 : null);
-    if (!Number.isSafeInteger(pack) || pack < 1 || !Number.isFinite(usd) || !Number.isFinite(hkd) || usd <= 0 || hkd <= 0) {
+    const terms = text(columns.pack);
+    const minimum = terms.match(/^(?:(?:At|From|Min\.?|Minimum|MOQ)\s*[:=]?\s*)?(\d{1,3}(?:,\d{3})+|\d+)\+?(?:\s|$)/i);
+    const unstated = /(?:^|·)\s*(?:MOQ|Quantity)\s+unstated\s*(?:·|$)/i.test(terms);
+    const pack = minimum ? Number(minimum[1].replaceAll(',', '')) : (!terms || unstated ? 1 : null);
+    const supplier = text(columns.supplier);
+    const unit = text(columns.unit) || 'unit';
+    const codeText = text(columns.currency);
+    const code = codeText ? priceListCurrency(codeText) : columns.defaultCurrency;
+    const product = {name, supplier, unit, pack};
+    for (const currency of ['USD', 'HKD']) {
+      const fixed = columns[currency];
+      const fixedPrice = priceListAmount(row[fixed]);
+      const source = fixedPrice ? fixed : code === currency ? columns.price : -1;
+      const price = source >= 0 ? priceListAmount(row[source]) : '';
+      if (price) {
+        product[currency] = price;
+        if (perPack(source)) product[currency + 'PerPack'] = true;
+      }
+    }
+    if (!Number.isSafeInteger(pack) || pack < 1 || (!product.USD && !product.HKD)) {
       skipped++;
-      if (firstRows.length < 10) firstRows.push(firstExcelRow + index);
+      if (firstRows.length < 10) firstRows.push(firstRow + index);
       continue;
     }
     const key = JSON.stringify([name, supplier, unit]);
-    if (!catalog.has(key) || pack < catalog.get(key).pack) {
-      catalog.set(key, { name, supplier, unit, pack, USD: String(usd), HKD: String(hkd) });
+    const existing = catalog.get(key);
+    if (!existing || pack < existing.pack) catalog.set(key, product);
+    else if (pack === existing.pack) {
+      for (const currency of ['USD','HKD']) {
+        if (!existing[currency] && product[currency]) {
+          existing[currency] = product[currency];
+          if (product[currency + 'PerPack']) existing[currency + 'PerPack'] = true;
+        }
+      }
     }
   }
   if (!catalog.size) throw new Error(skipped
-    ? 'No products could be imported. Check the minimum quantity and cached USD and HKD sale prices on Excel row ' + firstRows[0] + '.'
-    : 'The worksheet has no product rows.');
+    ? 'No products could be imported. Check prices, currency, and pack quantity at Excel row ' + firstRows[0] + '.'
+    : 'The worksheet has no product rows below the selected header.');
   Object.assign(report, {skipped, firstRows});
   return [...catalog.values()];
 }
@@ -184,9 +299,10 @@ function solve(catalog, currency, target, previous = '') {
   const maximumTopTwo = Math.floor(target * 55 / 100);
   const lower = BigInt(minimumLine);
   const upper = BigInt(maximumLine);
-  const products = catalog.map((product, index) => {
+  const products = catalog.flatMap((product, index) => {
+    if (!product[currency]) return [];
     const [digits, denominator] = decimal(product[currency]);
-    const numerator = digits * BigInt(product.pack) * 100n;
+    const numerator = digits * BigInt(product[currency + 'PerPack'] ? 1 : product.pack) * 100n;
     // Round once on the entire line, with positive half cents rounded up.
     const cents = packs => Number((2n * numerator * BigInt(packs) + denominator) / (2n * denominator));
     const min = Math.max(1, Number(((2n * lower - 1n) * denominator + 2n * numerator - 1n) / (2n * numerator)));
@@ -337,9 +453,10 @@ onmessage = ({data}) => {
   catch (error) { postMessage({ error: error.message }); }
 };
 `], { type: 'text/javascript' }));
-const readCatalog = new Function(core + '\nreturn readCatalog;')();
+const importer = new Function(core + '\nreturn {workbook:priceListWorkbook, sheetRows:priceListRows, suggest:suggestedPriceList, detect:detectPriceListColumns, read:readMappedPriceList};')();
 const catalogInfo = byId('catalog-info');
 let catalog, worker, lastRequest, lastKey;
+let availableCurrencies = new Set();
 let loading = false;
 if (location.protocol === 'file:') {
   byId('batch-template').href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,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';
@@ -364,15 +481,18 @@ let selection = 0;
 
 function showCatalog(record) {
   catalog = record?.products;
+  availableCurrencies = new Set(['USD','HKD'].filter(code => catalog?.some(product => product[code])));
+  for (const option of currency.options) option.disabled = Boolean(catalog) && !availableCurrencies.has(option.value);
+  if (catalog && !availableCurrencies.has(currency.value)) currency.value = [...availableCurrencies][0];
   lastRequest = lastKey = null;
   catalogInfo.textContent = record
-    ? record.name + ' · ' + catalog.length.toLocaleString('en-US') + ' products loaded for this session.'
+    ? record.name + ' · ' + catalog.length.toLocaleString('en-US') + ' products loaded for this session. Available prices: ' + [...availableCurrencies].join(', ') + '.'
     : '';
   const warning = byId('catalog-warning');
   const report = record?.report;
   warning.hidden = !report?.skipped;
   warning.textContent = warning.hidden ? '' : report.skipped.toLocaleString('en-US') +
-    ' product rows skipped. Check the minimum quantity and cached USD and HKD sale prices. Excel rows: ' +
+    ' product rows skipped. Check the prices, currencies, and minimum quantities. Excel rows: ' +
     report.firstRows.join(', ') + (report.skipped > report.firstRows.length ? ', …' : '.');
   clearResult();
 }
@@ -387,20 +507,91 @@ function clearResult() {
   status.textContent = '';
 }
 
+const mappingPanel = byId('price-list-mapping');
+const mapSheet = byId('map-sheet');
+const mapHeader = byId('map-header');
+const mapDefault = byId('map-currency-default');
+const mapBasis = byId('map-basis');
+const mappingFields = ['product','supplier','unit','pack','USD','HKD','price','currency'];
+let priceWorkbook, priceFilename;
+
+function updateMapping(headerRow, choices) {
+  const {rows, firstRow} = importer.sheetRows(priceWorkbook, mapSheet.value, true);
+  const sheet = priceWorkbook.Sheets[mapSheet.value];
+  const last = sheet?.['!ref'] ? XLSX.utils.decode_range(sheet['!ref']).e.r + 1 : firstRow;
+  mapHeader.min = firstRow;
+  mapHeader.max = last;
+  mapHeader.value = headerRow;
+  const headers = rows[headerRow - firstRow] ||
+    XLSX.utils.sheet_to_json(sheet, {header:1, raw:true, blankrows:true, range:{
+      s:{c:0,r:headerRow-1},e:{c:XLSX.utils.decode_range(sheet['!ref']).e.c,r:headerRow-1}
+    }})[0] || [];
+  const detected = choices || importer.detect(headers);
+  const width = sheet?.['!ref'] ? XLSX.utils.decode_range(sheet['!ref']).e.c + 1 : headers.length;
+  for (const field of mappingFields) {
+    const select = byId('map-' + field);
+    select.replaceChildren(new Option('None', '-1'), ...Array.from({length:width}, (_, index) => new Option(
+      XLSX.utils.encode_col(index) + ' · ' + String(headers[index] ?? '(blank header)'), String(index)
+    )));
+    select.value = String(detected[field]);
+  }
+  mapDefault.value = detected.defaultCurrency;
+  mapBasis.value = detected.basis;
+}
+
+function applyPriceMapping() {
+  if (!priceWorkbook || !mapHeader.value || !mapHeader.reportValidity()) return;
+  const columns = Object.fromEntries(mappingFields.map(key => [key, Number(byId('map-' + key).value)]));
+  columns.defaultCurrency = mapDefault.value;
+  columns.basis = mapBasis.value;
+  const report = {};
+  try {
+    const products = importer.read(priceWorkbook, mapSheet.value, Number(mapHeader.value), columns, report);
+    showCatalog({name:priceFilename + ' · ' + mapSheet.value, products, report});
+    mappingPanel.open = false;
+  } catch (error) {
+    showCatalog(null);
+    mappingPanel.open = true;
+    status.textContent = error.message;
+  }
+}
+
+mapSheet.addEventListener('change', () => {
+  const suggested = importer.suggest(priceWorkbook, mapSheet.value);
+  updateMapping(suggested?.headerRow || 1, suggested?.columns);
+});
+mapHeader.addEventListener('change', () => {
+  if (mapHeader.value && mapHeader.checkValidity()) updateMapping(Number(mapHeader.value));
+});
+byId('apply-price-mapping').addEventListener('click', applyPriceMapping);
+
 file.addEventListener('change', async () => {
   const workbook = file.files[0];
   if (!workbook) return;
   const current = ++selection;
   loading = true;
-  clearResult();
-  status.textContent = 'Reading catalog…';
+  mappingPanel.hidden = true;
+  showCatalog(null);
+  status.textContent = 'Reading price list…';
   try {
     const buffer = await workbook.arrayBuffer();
     if (current !== selection) return;
-    const report = {};
-    const record = { name: workbook.name, products: readCatalog(buffer, report), report };
+    priceWorkbook = importer.workbook(buffer);
+    priceFilename = workbook.name;
+    const suggested = importer.suggest(priceWorkbook);
+    if (!suggested) throw new Error('The workbook has no populated worksheets.');
+    mapSheet.replaceChildren(...priceWorkbook.SheetNames
+      .filter(name => priceWorkbook.Sheets[name]?.['!ref']).map(name => new Option(name)));
+    mapSheet.value = suggested.name;
     loading = false;
-    showCatalog(record);
+    updateMapping(suggested.headerRow, suggested.columns);
+    mappingPanel.hidden = false;
+    mappingPanel.open = !suggested.ready;
+    if (suggested.ready) applyPriceMapping();
+    else {
+      clearResult();
+      status.textContent = 'Choose the product and price columns, confirm the currency, then apply the mapping.';
+    }
   } catch (error) {
     if (current !== selection) return;
     loading = false;
@@ -784,6 +975,7 @@ batchGenerate.onclick = async () => {
   const file = batchFile.files[0];
   const products = catalog;
   const defaultCurrency = currency.value;
+  const priceCurrencies = availableCurrencies;
   batchRunning = batchFile.disabled = true;
   refreshBatchButton();
   clearBatchDownload();
@@ -826,6 +1018,10 @@ batchGenerate.onclick = async () => {
       const outcome = row.insertCell();
       if (code !== 'USD' && code !== 'HKD') {
         outcome.textContent = 'Invalid currency. Use USD or HKD.';
+        continue;
+      }
+      if (!priceCurrencies.has(code)) {
+        outcome.textContent = 'No ' + code + ' prices in the uploaded list.';
         continue;
       }
       if (!cents || !buyer) {
