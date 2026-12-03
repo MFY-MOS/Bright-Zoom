@@ -19,6 +19,8 @@ STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/purchase-order": ("purchase-order.html", "text/html"),
+    "/purchase-order.html": ("purchase-order.html", "text/html"),
+    "/browser-engine.mjs": ("browser-engine.mjs", "text/javascript"),
     "/purchase-order.js": ("purchase-order.js", "text/javascript"),
 }
 

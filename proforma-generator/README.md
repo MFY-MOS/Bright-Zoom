@@ -2,17 +2,17 @@
 
 Create proforma invoices by manually entering details or importing a single PO from PO Generator.
 
-## Run locally
+## Open Proforma Desk
 
-From the repository root:
+Use the [live GitHub Pages tool](https://mfy-mos.github.io/PO-Generator/proforma-generator/). There is also a manual invoice editor on the same page.
+
+To run it locally, start a static file server from the repository root:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r proforma-generator/requirements.txt
-.venv/bin/python proforma-generator/serve.py
+python3 -m http.server 8765 --bind 127.0.0.1 --directory proforma-generator
 ```
 
-On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`. Open http://127.0.0.1:8765. The server binds only to loopback and processes the uploaded documents in memory.
+Open http://127.0.0.1:8765. The import page downloads its document-processing libraries from jsDelivr and reads the selected documents in your browser.
 
 ## Generate from a purchase order
 

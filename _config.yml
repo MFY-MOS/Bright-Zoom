@@ -1,2 +1,4 @@
 exclude:
-  - proforma-generator
+  - proforma-generator/serve.py
+  - proforma-generator/purchase_order.py
+  - proforma-generator/requirements.txt
