@@ -58,7 +58,7 @@ export function priceLines(prices, items) {
   return { lines, total: lines.some((line) => line.error) ? null : money(totalCents) };
 }
 
-export function inspectOrder({ mupdf, xlsx }, po, catalog, summary) {
+export function readPurchaseOrder(mupdf, po) {
   const doc = mupdf.Document.openDocument(po, 'application/pdf');
   const rows = [];
   try {
@@ -101,6 +101,12 @@ export function inspectOrder({ mupdf, xlsx }, po, catalog, summary) {
     lines.push({ name, quantity });
   }
   if (!lines.length || description.length) throw new Error('The purchase order table could not be read.');
+  if (!po_id || !buyer) throw new Error('The PDF must contain a PO ID and buyer company.');
+  return { po_id, buyer, lines };
+}
+
+export function inspectOrder({ mupdf, xlsx }, po, catalog, summary) {
+  const { po_id, buyer, lines } = readPurchaseOrder(mupdf, po);
   const priced = priceLines(readCatalog(xlsx, catalog), lines);
   let budget = null;
   let issued = '';

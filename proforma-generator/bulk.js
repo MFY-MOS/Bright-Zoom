@@ -28,7 +28,10 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   current = undefined;
   results.hidden = true;
-  const selected = inputs.map((input) => input.files[0]);
+  const [batchFile, catalogFile, templateFile] = ['batch', 'catalog', 'template']
+    .map((name) => form.elements[name].files[0]);
+  const poFiles = [...form.elements.orders.files];
+  const selected = [batchFile, catalogFile, templateFile, ...poFiles];
   if (selected.reduce((total, file) => total + file.size, 0) > 24 * 1024 * 1024) {
     status.textContent = 'The combined file limit is 24 MB.';
     return;
@@ -36,13 +39,14 @@ form.addEventListener('submit', async (event) => {
   busy(true);
   status.textContent = 'Checking invoices and matching products…';
   try {
-    const [engine, [batch, catalog, template]] = await Promise.all([
+    const [engine, [batch, catalog, template, ...poDocuments]] = await Promise.all([
       modules(), Promise.all(selected.map(async (file) => new Uint8Array(await file.arrayBuffer()))),
     ]);
-    const { orders, errors } = inspectBatch(engine.xlsx, batch, catalog);
+    const purchaseOrders = poFiles.map(({ name }, index) => ({ name, bytes: poDocuments[index] }));
+    const { orders, errors } = inspectBatch(engine, batch, catalog, purchaseOrders);
     const rows = orders.map(({ fields, order }) => {
       const row = document.createElement('tr');
-      for (const value of [fields.number, order.buyer, order.lines.length,
+      for (const value of [fields.number, order.po_id, order.buyer, order.lines.length,
         order.lines.length && order.total !== null ? money.format(order.total) : '—']) {
         row.insertCell().textContent = value;
       }
@@ -57,7 +61,7 @@ form.addEventListener('submit', async (event) => {
     }));
     if (!errors.length) current = { orders, engine, template };
     results.hidden = false;
-    status.textContent = errors.length ? 'Correct the listed rows and upload the workbook again.'
+    status.textContent = errors.length ? 'Correct the listed workbook or PO errors, then review the batch again.'
       : orders.length + ' invoice(s) ready for PDF generation.';
   } catch (error) {
     status.textContent = error.message;

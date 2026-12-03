@@ -11,15 +11,16 @@
 <h1>Bulk proforma invoices</h1>
 <section>
 <h2>Prepare your batch</h2>
-<p>Use <strong>Invoices</strong> for one row per invoice and <strong>Line Items</strong> for one row per product. Use the same proforma number on both sheets.</p>
-<p>Enter the buyer, invoice date, validity date, address, payment terms, delivery terms, and lead time on <strong>Invoices</strong>. For each line item, enter the catalog product name and quantity in the catalog selling unit.</p>
-<a href="./Proforma-Bulk-Import-Template.xlsx" download>Download Excel template</a>
+<p>Enter one row per invoice, including the PO ID, proforma number, invoice dates, buyer address, and commercial terms.</p>
+<p>Upload the matching purchase order PDFs. The tool reads each buyer, product, and quantity from the PO and matches USD prices from the catalog.</p>
+<a href="./Proforma-Bulk-Import-Template.xlsx?v=2" download>Download Excel template</a>
 </section>
 <form id="batch">
 <section>
 <h2>Upload your files</h2>
 <div class="fields">
 <label>Completed batch workbook (XLSX)<input type="file" required name="batch" accept=".xlsx"></label>
+<label>Purchase orders (PDF, select all for this batch)<input type="file" required multiple name="orders" accept=".pdf"></label>
 <label>Price catalog (XLSX)<input type="file" required name="catalog" accept=".xlsx"></label>
 <label>Original proforma template (PDF)<input type="file" required name="template" accept=".pdf"></label>
 </div>
@@ -28,7 +29,7 @@
 </form>
 <section id="results" hidden>
 <h2>Batch review</h2>
-<div class="scroll"><table><thead><tr><th>Proforma number</th><th>Buyer</th><th>Items</th><th class="numeric">Total (USD)</th></tr></thead><tbody id="invoices"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>Proforma number</th><th>PO ID</th><th>Buyer</th><th>Items</th><th class="numeric">Total (USD)</th></tr></thead><tbody id="invoices"></tbody></table></div>
 <ul id="errors"></ul>
 <button id="download" type="button">Download invoice ZIP</button>
 </section>

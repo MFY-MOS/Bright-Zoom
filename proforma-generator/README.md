@@ -25,6 +25,6 @@ Select **Download draft PDF** to use the details available and leave missing fie
 
 ## Generate a batch
 
-Open **Bulk upload** and download the Excel template. Enter one row per invoice on **Invoices** and one row per product on **Line Items**, linked by **Proforma Number**. All fields are required except **Address Line 2**. Enter dates as Excel dates or `YYYY-MM-DD`. Copy each product name from the catalog and enter quantities in its selling unit.
+Open **Bulk upload** and download the current Excel template. Enter one row per invoice and copy the PO ID from inside the matching PO PDF. All fields are required except **Address Line 2**. Enter dates as Excel dates or `YYYY-MM-DD`.
 
-Upload the completed workbook, one shared price catalog, and the original proforma PDF. Select **Review batch** to check totals and resolve worksheet errors. Select **Download invoice ZIP** to export one PDF per proforma number. The PDF layout supports up to 15 line items per invoice. The browser processes all files locally.
+Upload the workbook, the matching purchase order PDFs, one shared price catalog, and the original proforma PDF. The tool takes the buyer and line items from each PO and prices them from the catalog. Select **Review batch** to check the PO matches and totals, then **Download invoice ZIP**.

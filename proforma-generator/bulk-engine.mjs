@@ -1,23 +1,21 @@
-import { priceLines, readCatalog, spreadsheetDate } from './browser-engine.mjs';
+import { priceLines, readCatalog, readPurchaseOrder, spreadsheetDate } from './browser-engine.mjs';
 
 const invoiceHeaders = [
-  'Proforma Number', 'Buyer Company', 'Invoice Date', 'Valid Until', 'Address Line 1',
+  'Proforma Number', 'PO ID', 'Invoice Date', 'Valid Until', 'Address Line 1',
   'Address Line 2', 'Payment Terms', 'Delivery Terms', 'Lead Time',
 ];
-const itemHeaders = ['Proforma Number', 'Product', 'Quantity'];
-const fieldNames = ['number', 'buyer', 'issued', 'valid', 'address1', 'address2', 'payment', 'delivery', 'lead'];
+const fieldNames = ['number', 'poId', 'issued', 'valid', 'address1', 'address2', 'payment', 'delivery', 'lead'];
 const valueText = (value) => String(value ?? '').trim();
 
 export function makeBatchWorkbook(xlsx) {
   const instructions = [
     ['Bulk proforma invoice template'],
-    ['Fill in Invoices and Line Items. Keep the worksheet names and column headers.'],
+    ['Fill in Invoices and keep the worksheet name and column headers.'],
     ['Invoices', 'One row per invoice. Every field is required except Address Line 2.'],
     ['Proforma Number', 'Unique per invoice. Enter as text to keep any leading zeroes.'],
+    ['PO ID', 'Copy the PO ID from inside the matching purchase order PDF. Use each PO ID once.'],
     ['Invoice Date and Valid Until', 'Use Excel dates or YYYY-MM-DD. Valid Until must be on or after Invoice Date.'],
-    ['Line Items', 'One row per product. All three fields are required.'],
-    ['Proforma Number', 'Copy the matching number from Invoices. Repeat it for each product on that invoice.'],
-    ['Product and Quantity', 'Copy the catalog product name. Enter a positive whole number in the catalog selling unit.'],
+    ['Purchase orders', 'Upload the PO PDFs separately. Buyer, products, and quantities come from the PDFs.'],
     ['Price', 'Upload the price catalog separately. USD prices are applied per catalog selling unit.'],
     ['PDF layout', 'Upload the original proforma PDF separately. It has space for up to 15 lines per invoice.'],
   ];
@@ -25,7 +23,6 @@ export function makeBatchWorkbook(xlsx) {
   for (const [name, content, widths] of [
     ['Instructions', instructions, [30, 105]],
     ['Invoices', [invoiceHeaders], [24, 32, 18, 18, 40, 40, 32, 32, 28]],
-    ['Line Items', [itemHeaders], [24, 68, 14]],
   ]) {
     const sheet = xlsx.utils.aoa_to_sheet(content);
     sheet['!cols'] = widths.map((wch) => ({ wch }));
@@ -50,14 +47,30 @@ function worksheet(xlsx, book, name, columns) {
   })).filter(({ values }) => values.some(valueText));
 }
 
-export function inspectBatch(xlsx, batch, catalog) {
+export function inspectBatch({ xlsx, mupdf }, batch, catalog, purchaseOrders) {
   const book = xlsx.read(batch, { type: 'array' });
   const invoiceRows = worksheet(xlsx, book, 'Invoices', invoiceHeaders);
-  const itemRows = worksheet(xlsx, book, 'Line Items', itemHeaders);
   if (!invoiceRows.length) throw new Error('Add at least one invoice to the Invoices worksheet.');
   const date1904 = Boolean(book.Workbook?.WBProps?.date1904);
-  const invoices = new Map();
+  const numbers = new Set();
+  const referenced = new Set();
+  const uploaded = new Map();
   const errors = [];
+  for (const { name, bytes } of purchaseOrders) {
+    try {
+      const order = readPurchaseOrder(mupdf, bytes);
+      const id = order.po_id.toUpperCase();
+      if (uploaded.has(id)) {
+        errors.push(name + ': duplicate uploaded PO ID ' + order.po_id + '.');
+      } else {
+        uploaded.set(id, { name, order });
+      }
+    } catch (error) {
+      errors.push(name + ': ' + error.message);
+    }
+  }
+  const prices = readCatalog(xlsx, catalog);
+  const orders = [];
   for (const { row, values } of invoiceRows) {
     const fields = Object.fromEntries(fieldNames.map((key, index) => [key, valueText(values[index])]));
     fields.issued = spreadsheetDate(xlsx, values[2], date1904);
@@ -72,37 +85,36 @@ export function inspectBatch(xlsx, batch, catalog) {
     if ([fields.address1, fields.address2].some((value) => /[\r\n]/.test(value))) {
       errors.push(prefix + 'enter each address line in its own cell.');
     }
-    if (!fields.number) continue;
-    const id = fields.number.toLowerCase();
-    if (invoices.has(id)) {
+    const number = fields.number.toLowerCase();
+    if (number && numbers.has(number)) {
       errors.push(prefix + 'duplicate Proforma Number ' + fields.number + '.');
+    }
+    numbers.add(number);
+    if (!fields.poId) continue;
+    const poId = fields.poId.toUpperCase();
+    if (referenced.has(poId)) {
+      errors.push(prefix + 'duplicate PO ID ' + fields.poId + '.');
+      continue;
+    }
+    referenced.add(poId);
+    const match = uploaded.get(poId);
+    if (!match) {
+      errors.push(prefix + 'no uploaded purchase order has PO ID ' + fields.poId + '.');
       continue;
     }
     fields.address = [fields.address1, fields.address2].filter(Boolean).join('\n');
-    invoices.set(id, { fields, row, items: [] });
+    const { order } = match;
+    const priced = priceLines(prices, order.lines);
+    if (order.lines.length > 15) errors.push(prefix + 'the template supports up to 15 line items per PO.');
+    for (const line of priced.lines) {
+      if (line.error) errors.push(prefix + order.po_id + ': ' + line.error + ' for ' + line.name + '.');
+    }
+    orders.push({ fields, order: {
+      po_id: order.po_id, buyer: order.buyer, issued: fields.issued, budget: null, ...priced,
+    } });
   }
-  for (const { row, values } of itemRows) {
-    const [id, name, rawQuantity] = values.map(valueText);
-    const invoice = invoices.get(id.toLowerCase());
-    const quantity = Number(rawQuantity);
-    const prefix = 'Line Items row ' + row + ': ';
-    if (!invoice) errors.push(prefix + 'enter a Proforma Number that exists on the Invoices sheet.');
-    if (!name) errors.push(prefix + 'enter a Product.');
-    const validQuantity = /^\d+$/.test(rawQuantity) && Number.isSafeInteger(quantity) && quantity > 0;
-    if (!validQuantity) errors.push(prefix + 'Quantity must be a positive whole number.');
-    if (invoice && name && validQuantity) invoice.items.push({ name, quantity, row });
+  for (const [id, { name, order }] of uploaded) {
+    if (!referenced.has(id)) errors.push(name + ': PO ID ' + order.po_id + ' is missing from the workbook.');
   }
-  const prices = readCatalog(xlsx, catalog);
-  const orders = [...invoices.values()].map(({ fields, items, row }) => {
-    const priced = priceLines(prices, items);
-    if (!items.length || items.length > 15) errors.push('Invoices row ' + row + ': enter 1–15 line items.');
-    priced.lines.forEach((line, index) => {
-      if (line.error) errors.push('Line Items row ' + items[index].row + ': ' + line.error + ' for ' + line.name + '.');
-    });
-    return {
-      fields,
-      order: { po_id: fields.number, buyer: fields.buyer, issued: fields.issued, budget: null, ...priced },
-    };
-  });
   return { orders, errors };
 }
