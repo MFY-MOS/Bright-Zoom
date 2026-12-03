@@ -11,3 +11,5 @@ Supplier price estimates are used for matching. PO drafts exported for suppliers
 The importer detects common price-list headers. Use Price list column mapping to choose the worksheet, header row, price columns, currency, or pricing unit manually.
 
 The PO Numbering Register can be downloaded as an Excel record of the company patterns and sequence numbers saved in the current browser.
+
+Batch input columns can be reordered. A Purchase Order Creation Date header supplies the date in each export and in date-based IDs. When omitted, the generator uses the current local date.

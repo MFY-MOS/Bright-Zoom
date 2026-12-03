@@ -24,6 +24,7 @@
 <label>Currency<select id="currency"><option>USD</option><option>HKD</option></select></label>
 <label>Target amount<input id="target" inputmode="decimal" placeholder="1,000.00" required></label>
 <label>Buyer company<input id="buyer" maxlength="200" required placeholder="Purchasing company"></label>
+<label>PO creation date<input id="po-date" type="date"></label>
 <button id="generate" disabled>Generate</button>
 </div>
 <details id="price-list-mapping" hidden>
@@ -52,12 +53,13 @@
 <section id="results" hidden>
 <p id="po-id"></p>
 <p id="po-buyer" hidden></p>
+<p id="po-creation-date"></p>
 <div class="toolbar"><h2 id="total"></h2><button id="download" type="button">Download CSV</button><button id="download-xlsx" type="button">Download Excel</button><button id="download-pdf" type="button">Download PDF</button></div>
 <div class="scroll"><table><thead><tr><th>Product</th><th>Listed unit</th><th>Units per pack</th><th>Packs</th><th>Total units</th></tr></thead><tbody id="lines"></tbody></table></div>
 </section>
 <section>
 <h2>Batch POs</h2>
-<p>Upload the batch template with estimated purchase budget, currency, and buyer company. Filenames combine the buyer company and PO ID. Every ZIP includes an internal Excel summary.</p>
+<p>Upload a workbook with purchase budget, currency, and buyer company headers in any order. A Purchase Order Creation Date column is optional. Filenames combine the buyer company and PO ID. Every ZIP includes an internal Excel summary.</p>
 <div class="controls">
 <label>Batch targets<input id="batch-file" type="file" accept=".xlsx,.xls"></label>
 <a class="button" id="batch-template" href="po-batch-template.xlsx" download="po-batch-template.xlsx">Download Excel template</a>
@@ -75,7 +77,7 @@
 </fieldset>
 <p id="batch-status" role="status"></p>
 <div class="scroll" id="batch-results" hidden>
-<table><thead><tr><th>Excel row</th><th>Internal budget</th><th>Currency</th><th>Buyer company</th><th>PO ID</th><th>Filename</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
+<table><thead><tr><th>Excel row</th><th>Internal budget</th><th>Currency</th><th>Buyer company</th><th>PO ID</th><th>Filename</th><th>PO Creation Date</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
 </div>
 </section>
 <section>
@@ -614,6 +616,8 @@ file.addEventListener('change', async () => {
 currency.addEventListener('change', clearResult);
 target.addEventListener('input', clearResult);
 byId('buyer').addEventListener('input', clearResult);
+byId('po-date').value = localPoDate();
+byId('po-date').addEventListener('input', clearResult);
 
 const money = cents => (cents / 100).toFixed(2);
 const csvCell = value => '"' + String(value).replaceAll('"', '""') + '"';
@@ -629,6 +633,11 @@ form.addEventListener('submit', event => {
   }
   const code = currency.value;
   const buyer = byId('buyer').value.trim();
+  const creationDate = parsePoDate(byId('po-date').value);
+  if (!creationDate) {
+    status.textContent = 'Enter a valid PO creation date.';
+    return;
+  }
   if (!buyer) {
     status.textContent = 'Enter the buyer company to generate a PO ID.';
     return;
@@ -653,7 +662,7 @@ form.addEventListener('submit', event => {
     }
     let poId;
     try {
-      poId = await nextPoId(buyer);
+      poId = await nextPoId(buyer, creationDate);
     } catch {
       if (worker !== currentWorker) return;
       clearResult();
@@ -663,6 +672,7 @@ form.addEventListener('submit', event => {
     if (worker !== currentWorker) return;
     clearResult();
     byId('po-id').textContent = 'PO ID: ' + poId;
+    byId('po-creation-date').textContent = 'PO creation date: ' + creationDate;
     lines.replaceChildren();
     for (const item of data.lines) {
       const product = catalog[item.index];
@@ -676,7 +686,7 @@ form.addEventListener('submit', event => {
         row.insertCell().textContent = value;
       }
     }
-    const rows = poRows(catalog, data.lines, buyer, poId);
+    const rows = poRows(catalog, data.lines, buyer, poId, creationDate);
     byId('po-buyer').hidden = !buyer;
     byId('po-buyer').textContent = buyer ? 'Buyer company: ' + buyer : '';
     const filename = poFileName(buyer, poId);
@@ -749,11 +759,11 @@ function openPoCounterDatabase() {
   return poCounterDatabase;
 }
 
-async function nextPoId(buyer) {
+async function nextPoId(buyer, creationDate = localPoDate()) {
   const db = await openPoCounterDatabase();
   const key = buyer.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
   const company = companyPoCode(key);
-  const date = new Date();
+  const date = new Date(creationDate + 'T12:00:00');
   const styleCount = 4;
   const preferredStyle = Array.from(key).reduce((value, character) => (Math.imul(value, 31) + character.codePointAt(0)) >>> 0, 0) % styleCount;
   return new Promise((resolve, reject) => {
@@ -796,6 +806,76 @@ async function nextPoId(buyer) {
   });
 }
 
+function localPoDate(date = new Date()) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part, index) => String(part).padStart(index ? 2 : 4, '0')).join('-');
+}
+
+function parsePoDate(value, date1904) {
+  const normalized = String(value ?? '').trim();
+  if (!normalized) return localPoDate();
+  let parts;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 1 || value > 2958465) return '';
+    const parsed = XLSX.SSF.parse_date_code(value, {date1904});
+    if (parsed) parts = [parsed.y, parsed.m, parsed.d];
+  } else {
+    const iso = normalized.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/i);
+    if (iso) parts = iso.slice(1).map(Number);
+    else {
+      const named = normalized.match(/^(\d{1,2})[\s-]+([a-z]{3,9})[\s,-]+(\d{4})$/i);
+      if (named) {
+        const months = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+        parts = [Number(named[3]), months.indexOf(named[2].slice(0,3).toLowerCase()) + 1, Number(named[1])];
+      }
+    }
+  }
+  if (!parts) return '';
+  const [year, month, day] = parts;
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  if (year < 1900 || year > 9999 || date.getFullYear() !== year || date.getMonth() + 1 !== month || date.getDate() !== day) return '';
+  return localPoDate(date);
+}
+
+function readBatchTargets(book) {
+  let headerless;
+  const fields = {
+    amount:/^(estimated (purchase )?budget|estimated purchase amount|purchase budget|budget amount|budget|target (amount|total)|target|amount|total|po amount|purchase amount)$/,
+    currency:/^(currency( code)?|ccy|budget currency|purchase currency)$/,
+    buyer:/^(buyer( company)?( name)?|purchasing company( name)?|company( name)?|buying company( name)?)$/,
+    date:/^(purchase order (creation )?date|po (creation )?date|order creation date|date of (purchase order|po)( creation)?)$/
+  };
+  for (const name of book.SheetNames) {
+    const sheet = book.Sheets[name];
+    if (!sheet?.['!ref']) continue;
+    const range = XLSX.utils.decode_range(sheet['!ref']);
+    const start = range.s.r;
+    range.s.c = 0;
+    const preview = XLSX.utils.sheet_to_json(sheet, {header:1, range:{s:range.s,e:{r:Math.min(range.e.r,start+99),c:range.e.c}}, raw:true, blankrows:true});
+    for (const [index, headings] of preview.entries()) {
+      const normalized = headings.map(value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim());
+      const map = Object.fromEntries(Object.entries(fields).map(([field, pattern]) =>
+        [field, normalized.findIndex(value => pattern.test(value))]));
+      if (map.amount < 0 || map.buyer < 0) continue;
+      const rows = XLSX.utils.sheet_to_json(sheet, {header:1, range:{s:{r:start+index+1,c:0},e:range.e}, raw:true, blankrows:true});
+      return rows.map((row, offset) => ({
+        amount:row[map.amount], currency:row[map.currency], buyer:row[map.buyer], date:row[map.date], row:start+index+offset+2
+      })).filter(entry => [entry.amount,entry.currency,entry.buyer,entry.date].some(value => String(value ?? '').trim()));
+    }
+    // Preserve the original compact headerless input layout where it is recognizable.
+    const first = preview.find(row => row.some(value => String(value ?? '').trim()));
+    if (!headerless && range.e.c <= 3 && first && parseAmount(first[0]) &&
+       (!String(first[1] ?? '').trim() || /^(USD|HKD)$/i.test(String(first[1]).trim())) && String(first[2] ?? '').trim()) {
+      headerless = XLSX.utils.sheet_to_json(sheet, {header:1, range, raw:true, blankrows:true})
+        .map(([amount,currency,buyer,date], index) => ({amount,currency,buyer,date,row:start+index+1}))
+        .filter(entry => [entry.amount,entry.currency,entry.buyer,entry.date].some(value => String(value ?? '').trim()));
+    }
+  }
+  if (headerless) return headerless;
+  throw new Error('No batch sheet has recognizable purchase budget and buyer company headers.');
+}
+
 function parseAmount(value) {
   const amount = String(value ?? '').trim();
   const match = amount.match(/^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?$/);
@@ -806,16 +886,16 @@ function parseAmount(value) {
 const poHeaders = ['Product', 'Supplier', 'Listed unit', 'Units per pack', 'Packs', 'Total units'];
 const exportFormats = {csv: 'CSV', xlsx: 'Excel', pdf: 'PDF'};
 
-function poRows(products, matched, buyer, poId) {
+function poRows(products, matched, buyer, poId, creationDate) {
   return matched.map(item => {
     const product = products[item.index];
     return [product.name, product.supplier || '', product.unit, product.pack,
-      item.packs, product.pack * item.packs, buyer, poId];
+      item.packs, product.pack * item.packs, buyer, poId, creationDate];
   });
 }
 
 function poExportHeaders() {
-  return [...poHeaders, 'Buyer company', 'PO ID'];
+  return [...poHeaders, 'Buyer company', 'PO ID', 'PO Creation Date'];
 }
 
 function poCsv(rows) {
@@ -825,7 +905,7 @@ function poCsv(rows) {
 
 function poExcel(rows) {
   const sheet = XLSX.utils.aoa_to_sheet([poExportHeaders(), ...rows]);
-  sheet['!cols'] = [58, 30, 15, 15, 10, 14, 34, 32].map(wch => ({wch}));
+  sheet['!cols'] = [58, 30, 15, 15, 10, 14, 34, 32, 20].map(wch => ({wch}));
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, 'PO Draft');
   return XLSX.write(book, {bookType: 'xlsx', type: 'array', compression: true});
@@ -911,8 +991,8 @@ async function poPdf(rows, name) {
     y = pageHeight - margin;
     await draw('Purchase Order Draft', margin, y - 15, bold, 19);
     y -= 27;
-    const [buyer, poId] = rows[0].slice(poHeaders.length);
-    const details = ['PO ID: ' + poId, 'Buyer company: ' + buyer];
+    const [buyer, poId, creationDate] = rows[0].slice(poHeaders.length);
+    const details = ['PO ID: ' + poId, 'Buyer company: ' + buyer, 'PO creation date: ' + creationDate];
     details.push('Please provide a pro forma invoice with current rates for the quantities below.');
     for (const line of details.flatMap(detail => wrap(detail, tableWidth, regular, 10))) {
       await draw(line, margin, y - 10, regular, 10);
@@ -1064,8 +1144,8 @@ batchDownload.onclick = async () => {
       if ((index & 7) === 7) await new Promise(resolve => setTimeout(resolve, 0));
     }
     const book = XLSX.utils.book_new();
-    const sheet = XLSX.utils.aoa_to_sheet([['Estimated Purchase Budget', 'Currency', 'Buyer Company', 'PO Filename'], ...summary]);
-    sheet['!cols'] = [30, 14, 38, 55].map(wch => ({wch}));
+    const sheet = XLSX.utils.aoa_to_sheet([['Estimated Purchase Budget', 'Currency', 'Buyer Company', 'PO Filename', 'PO Creation Date'], ...summary]);
+    sheet['!cols'] = [30, 14, 38, 55, 20].map(wch => ({wch}));
     for (let index = 2; index <= summary.length + 1; index++) {
       const amount = sheet['A' + index];
       if (amount?.t === 'n') amount.z = '#,##0.00';
@@ -1106,19 +1186,8 @@ batchGenerate.onclick = async () => {
   let batchWorker;
   try {
     const book = XLSX.read(await file.arrayBuffer(), {type:'array'});
-    const sheet = book.Sheets[book.SheetNames[0]];
-    if (!sheet?.['!ref']) throw new Error('The first worksheet has no data.');
-    const range = XLSX.utils.decode_range(sheet['!ref']);
-    range.s.c = 0;
-    range.e.c = 3;
-    const inputRows = XLSX.utils.sheet_to_json(sheet, {header:1, range, raw:true, blankrows:true});
-    const header = inputRows.findIndex(row => row.some(value => String(value ?? '').trim()));
-    const hasHeader = /^(?:estimated purchase budget|target(?: total| amount)?|amount|total)$/i.test(String(inputRows[header]?.[0] ?? '').trim());
-    const legacy = hasHeader && /^output file\s*name$/i.test(String(inputRows[header][1] ?? '').trim());
-    const rows = inputRows
-      .map((row, index) => ({amount:row[0], currency:row[legacy ? 2 : 1], buyer:row[legacy ? 3 : 2], row:range.s.r + index + 1}))
-      .filter(({amount, currency, buyer}, index) => (!hasHeader || index !== header) &&
-        [amount, currency, buyer].some(value => String(value ?? '').trim()));
+    const rows = readBatchTargets(book);
+    const date1904 = Boolean(book.Workbook?.WBProps?.date1904);
     if (!rows.length) throw new Error('The first worksheet has no target rows.');
 
     const orders = [];
@@ -1130,10 +1199,11 @@ batchGenerate.onclick = async () => {
       const cents = parseAmount(entry.amount);
       const code = String(entry.currency ?? '').trim().toUpperCase() || defaultCurrency;
       const buyer = String(entry.buyer ?? '').trim();
-      const summaryRow = [cents ? cents / 100 : String(entry.amount ?? ''), code, buyer, ''];
+      const creationDate = parsePoDate(entry.date, date1904);
+      const summaryRow = [cents ? cents / 100 : String(entry.amount ?? ''), code, buyer, '', creationDate || String(entry.date ?? '')];
       summary.push(summaryRow);
       const row = batchRows.insertRow();
-      for (const value of [entry.row, cents ? money(cents) : String(entry.amount ?? ''), code, buyer, '', '']) {
+      for (const value of [entry.row, cents ? money(cents) : String(entry.amount ?? ''), code, buyer, '', '', creationDate || String(entry.date ?? '')]) {
         row.insertCell().textContent = value;
       }
       const outcome = row.insertCell();
@@ -1143,6 +1213,10 @@ batchGenerate.onclick = async () => {
       }
       if (!priceCurrencies.has(code)) {
         outcome.textContent = 'No ' + code + ' prices in the uploaded list.';
+        continue;
+      }
+      if (!creationDate) {
+        outcome.textContent = 'Invalid PO creation date. Use an Excel date or YYYY-MM-DD.';
         continue;
       }
       if (!cents || !buyer) {
@@ -1160,7 +1234,7 @@ batchGenerate.onclick = async () => {
       }
       let poId;
       try {
-        poId = await nextPoId(buyer);
+        poId = await nextPoId(buyer, creationDate);
       } catch {
         outcome.textContent = 'Could not save the company’s PO sequence in this browser.';
         continue;
@@ -1169,7 +1243,7 @@ batchGenerate.onclick = async () => {
       summaryRow[3] = filename;
       row.cells[4].textContent = poId;
       row.cells[5].textContent = filename;
-      const order = poRows(products, result.lines, buyer, poId);
+      const order = poRows(products, result.lines, buyer, poId, creationDate);
       for (const [format, label] of Object.entries(exportFormats)) {
         const button = document.createElement('button');
         button.type = 'button';
