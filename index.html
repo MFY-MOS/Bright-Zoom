@@ -59,7 +59,7 @@
 </section>
 <section>
 <h2>Batch POs</h2>
-<p>Upload a workbook with purchase budget, currency, and buyer company headers in any order. Include the Purchase Order Creation Date for each row. Filenames combine the buyer company and PO ID. Every ZIP includes an internal Excel summary.</p>
+<p>Upload a workbook with purchase budget, currency, and buyer company headers in any order. Include the Purchase Order Creation Date for each row. Filenames combine the buyer company and PO ID. Every ZIP includes a copy of the input workbook with generated PO IDs and filenames.</p>
 <div class="controls">
 <label>Batch targets<input id="batch-file" type="file" accept=".xlsx,.xls"></label>
 <a class="button" id="batch-template" href="po-batch-dated-template.xlsx" download="po-batch-dated-template.xlsx">Download Excel template</a>
@@ -483,7 +483,7 @@ const batchResults = byId('batch-results');
 let batchRunning = false;
 let batchExporting = false;
 let batchOrders = [];
-let batchSummary = [];
+let batchSummary;
 
 function refreshBatchButton() {
   batchGenerate.disabled = batchRunning || batchExporting || loading || !catalog || !batchFile.files.length;
@@ -858,17 +858,17 @@ function readBatchTargets(book) {
         [field, normalized.findIndex(value => pattern.test(value))]));
       if (map.amount < 0 || map.buyer < 0) continue;
       const rows = XLSX.utils.sheet_to_json(sheet, {header:1, range:{s:{r:start+index+1,c:0},e:range.e}, raw:true, blankrows:true});
-      return rows.map((row, offset) => ({
+      return {sheetName:name, headerRow:start+index+1, styleColumn:map.buyer, rows:rows.map((row, offset) => ({
         amount:row[map.amount], currency:row[map.currency], buyer:row[map.buyer], date:row[map.date], row:start+index+offset+2
-      })).filter(entry => [entry.amount,entry.currency,entry.buyer,entry.date].some(value => String(value ?? '').trim()));
+      })).filter(entry => [entry.amount,entry.currency,entry.buyer,entry.date].some(value => String(value ?? '').trim()))};
     }
     // Preserve the original compact headerless input layout where it is recognizable.
     const first = preview.find(row => row.some(value => String(value ?? '').trim()));
     if (!headerless && range.e.c <= 3 && first && parseAmount(first[0]) &&
        (!String(first[1] ?? '').trim() || /^(USD|HKD)$/i.test(String(first[1]).trim())) && String(first[2] ?? '').trim()) {
-      headerless = XLSX.utils.sheet_to_json(sheet, {header:1, range, raw:true, blankrows:true})
+      headerless = {sheetName:name, headerRow:null, styleColumn:2, rows:XLSX.utils.sheet_to_json(sheet, {header:1, range, raw:true, blankrows:true})
         .map(([amount,currency,buyer,date], index) => ({amount,currency,buyer,date,row:start+index+1}))
-        .filter(entry => [entry.amount,entry.currency,entry.buyer,entry.date].some(value => String(value ?? '').trim()));
+        .filter(entry => [entry.amount,entry.currency,entry.buyer,entry.date].some(value => String(value ?? '').trim()))};
     }
   }
   if (headerless) return headerless;
@@ -917,7 +917,8 @@ async function poPdf(rows, name) {
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
-  const widths = [310, 188, 65, 82, 55, 82];
+  const widths = [650, 132];
+  const pdfHeaders = ['Product', 'Total units'];
   const pageWidth = 842, pageHeight = 595, margin = 30, size = 8;
   const tableWidth = widths.reduce((sum, width) => sum + width, 0);
   let page, y;
@@ -998,13 +999,13 @@ async function poPdf(rows, name) {
       y -= 13;
     }
     y -= 12;
-    await drawRow(poHeaders.map((label, index) => wrap(label, widths[index] - 6, bold, size)), bold);
+    await drawRow(pdfHeaders.map((label, index) => wrap(label, widths[index] - 6, bold, size)), bold);
   }
 
   await newPage();
   for (const row of rows) {
     const font = regular;
-    const cells = row.slice(0, poHeaders.length).map((value, column) => wrap(value, widths[column] - 6, font, size));
+    const cells = [row[0], row[5]].map((value, column) => wrap(value, widths[column] - 6, font, size));
     const lineCount = Math.max(...cells.map(lines => lines.length));
     for (let start = 0; start < lineCount;) {
       if (y - margin < 21) await newPage();
@@ -1112,9 +1113,82 @@ registerDownload.onclick = async () => {
   }
 };
 
+const batchOutputHeaders = ['PO ID', 'PO Filename'];
+
+async function updatedBatchWorkbook({buffer, book, sheetName, headerRow, styleColumn, entries}) {
+  const source = book.Sheets[sheetName];
+  const range = XLSX.utils.decode_range(source['!ref']);
+  const additions = headerRow ? [[headerRow, ...batchOutputHeaders], ...entries] : entries;
+  const firstColumn = range.e.c + 1;
+  if (firstColumn + batchOutputHeaders.length > 16384) {
+    throw new Error('This worksheet has no room for the generated PO columns.');
+  }
+
+  // Legacy Excel files are converted to XLSX. For XLSX, keep the original package.
+  const signature = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 2));
+  if (signature[0] !== 80 || signature[1] !== 75) {
+    for (const [row, ...values] of additions) XLSX.utils.sheet_add_aoa(source, [values], {origin:{r:row-1,c:firstColumn}});
+    return XLSX.write(book, {bookType:'xlsx', type:'array', compression:true});
+  }
+
+  const archive = await JSZip.loadAsync(buffer);
+  const parser = new DOMParser();
+  const elements = (parent, name) => Array.from(parent.getElementsByTagNameNS('*', name));
+  async function readXml(path) {
+    const part = archive.file(path);
+    if (!part) throw new Error('Could not find the original worksheet in the workbook.');
+    const xml = parser.parseFromString(await part.async('string'), 'application/xml');
+    if (elements(xml, 'parsererror').length) throw new Error('Could not read workbook formatting.');
+    return xml;
+  }
+  const workbook = await readXml('xl/workbook.xml');
+  const sheetRef = elements(workbook, 'sheet').find(sheet => sheet.getAttribute('name') === sheetName);
+  const relId = Array.from(sheetRef?.attributes || []).find(attr => attr.localName === 'id')?.value;
+  const relations = await readXml('xl/_rels/workbook.xml.rels');
+  const target = elements(relations, 'Relationship').find(relation => relation.getAttribute('Id') === relId)?.getAttribute('Target');
+  if (!target) throw new Error('Could not locate the batch worksheet.');
+  const path = decodeURIComponent(new URL(target, 'https://workbook.invalid/xl/workbook.xml').pathname.slice(1));
+  const xml = await readXml(path);
+  const namespace = xml.documentElement.namespaceURI;
+  const sheetData = elements(xml, 'sheetData')[0];
+  const rows = new Map(elements(sheetData, 'row').map(row => [Number(row.getAttribute('r')), row]));
+  const styleLabel = XLSX.utils.encode_col(styleColumn);
+  for (const [number, ...values] of additions) {
+    const row = rows.get(number);
+    if (!row) continue;
+    const cells = elements(row, 'c');
+    const style = cells.find(cell => cell.getAttribute('r') === styleLabel + number)?.getAttribute('s');
+    for (const [offset, value] of values.entries()) {
+      const reference = XLSX.utils.encode_col(firstColumn + offset) + number;
+      let cell = cells.find(item => item.getAttribute('r') === reference);
+      if (cell && cell.children.length) throw new Error('A generated column would overwrite an existing cell.');
+      if (!cell) {
+        cell = xml.createElementNS(namespace, 'c');
+        cell.setAttribute('r', reference);
+        if (style !== null && style !== undefined) cell.setAttribute('s', style);
+        const next = cells.find(item => XLSX.utils.decode_cell(item.getAttribute('r')).c > firstColumn + offset);
+        row.insertBefore(cell, next || null);
+      }
+      cell.setAttribute('t', 'inlineStr');
+      const inline = xml.createElementNS(namespace, 'is');
+      const text = xml.createElementNS(namespace, 't');
+      text.textContent = value;
+      inline.append(text);
+      cell.append(inline);
+    }
+  }
+  const dimension = elements(xml, 'dimension')[0];
+  if (dimension) {
+    range.e.c = firstColumn + batchOutputHeaders.length - 1;
+    dimension.setAttribute('ref', XLSX.utils.encode_range(range));
+  }
+  archive.file(path, new XMLSerializer().serializeToString(xml));
+  return archive.generateAsync({type:'arraybuffer', compression:'DEFLATE'});
+}
+
 function clearBatchDownload() {
   batchOrders = [];
-  batchSummary = [];
+  batchSummary = undefined;
   batchDownloadOptions.hidden = true;
 }
 
@@ -1128,7 +1202,7 @@ batchDownload.onclick = async () => {
   const formats = batchFormats.filter(input => input.checked).map(input => input.value);
   const orders = batchOrders;
   const summary = batchSummary;
-  if (batchExporting || !summary.length || (orders.length && !formats.length)) return;
+  if (batchExporting || !summary || (orders.length && !formats.length)) return;
   batchExporting = batchFile.disabled = batchDownloadOptions.disabled = true;
   refreshBatchDownload();
   refreshBatchButton();
@@ -1142,15 +1216,7 @@ batchDownload.onclick = async () => {
       }
       if ((index & 7) === 7) await new Promise(resolve => setTimeout(resolve, 0));
     }
-    const book = XLSX.utils.book_new();
-    const sheet = XLSX.utils.aoa_to_sheet([['Estimated Purchase Budget', 'Currency', 'Buyer Company', 'PO Filename', 'PO Creation Date'], ...summary]);
-    sheet['!cols'] = [30, 14, 38, 55, 20].map(wch => ({wch}));
-    for (let index = 2; index <= summary.length + 1; index++) {
-      const amount = sheet['A' + index];
-      if (amount?.t === 'n') amount.z = '#,##0.00';
-    }
-    XLSX.utils.book_append_sheet(book, sheet, 'Batch Summary');
-    zip.file('batch-summary.xlsx', XLSX.write(book, {bookType:'xlsx', type:'array', compression:true}));
+    zip.file('batch-summary.xlsx', await updatedBatchWorkbook(summary));
     const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE'});
     if (orders !== batchOrders) return;
     saveFile(blob, 'po-batch.zip');
@@ -1184,8 +1250,9 @@ batchGenerate.onclick = async () => {
   batchStatus.textContent = 'Reading batch workbook…';
   let batchWorker;
   try {
-    const book = XLSX.read(await file.arrayBuffer(), {type:'array'});
-    const rows = readBatchTargets(book);
+    const buffer = await file.arrayBuffer();
+    const book = XLSX.read(buffer, {type:'array', cellStyles:!file.name.toLowerCase().endsWith('.xlsx')});
+    const {rows, sheetName, headerRow, styleColumn} = readBatchTargets(book);
     const date1904 = Boolean(book.Workbook?.WBProps?.date1904);
     if (!rows.length) throw new Error('The first worksheet has no target rows.');
 
@@ -1199,8 +1266,6 @@ batchGenerate.onclick = async () => {
       const code = String(entry.currency ?? '').trim().toUpperCase() || defaultCurrency;
       const buyer = String(entry.buyer ?? '').trim();
       const creationDate = parsePoDate(entry.date, date1904);
-      const summaryRow = [cents ? cents / 100 : String(entry.amount ?? ''), code, buyer, '', creationDate || String(entry.date ?? '')];
-      summary.push(summaryRow);
       const row = batchRows.insertRow();
       for (const value of [entry.row, cents ? money(cents) : String(entry.amount ?? ''), code, buyer, '', '', creationDate || String(entry.date ?? '')]) {
         row.insertCell().textContent = value;
@@ -1239,7 +1304,7 @@ batchGenerate.onclick = async () => {
         continue;
       }
       const filename = poFileName(buyer, poId);
-      summaryRow[3] = filename;
+      summary.push([entry.row, poId, filename]);
       row.cells[4].textContent = poId;
       row.cells[5].textContent = filename;
       const order = poRows(products, result.lines, buyer, poId, creationDate);
@@ -1253,7 +1318,7 @@ batchGenerate.onclick = async () => {
       orders.push({name:filename, order});
     }
     batchOrders = orders;
-    batchSummary = summary;
+    batchSummary = {buffer, book, sheetName, headerRow, styleColumn, entries:summary};
     batchDownloadOptions.hidden = false;
     refreshBatchDownload();
     batchStatus.textContent = orders.length + ' of ' + rows.length + ' targets matched exactly';
