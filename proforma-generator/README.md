@@ -4,7 +4,7 @@ Create proforma invoices with a live preview in your browser.
 
 ## Run locally
 
-From the repository root on the `proforma-generator` branch, run:
+From the repository root, run:
 
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory proforma-generator
