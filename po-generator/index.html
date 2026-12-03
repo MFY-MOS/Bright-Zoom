@@ -1216,7 +1216,7 @@ batchDownload.onclick = async () => {
       }
       if ((index & 7) === 7) await new Promise(resolve => setTimeout(resolve, 0));
     }
-    zip.file('batch-summary.xlsx', await updatedBatchWorkbook(summary));
+    zip.file('Estimated Purchase Budget - 1B PO Created.xlsx', await updatedBatchWorkbook(summary));
     const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE'});
     if (orders !== batchOrders) return;
     saveFile(blob, 'po-batch.zip');
