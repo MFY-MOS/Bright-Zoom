@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Import a purchase order · Proforma Desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f0;color:#172624;font:1rem system-ui,sans-serif}header{background:#123a31;padding:18px max(18px,calc((100% - 960px)/2));color:white;font-weight:700}main{max-width:996px;margin:auto;padding:24px 18px}a{color:#155745}h1{line-height:1.08;letter-spacing:-.04em}section{background:#fff;border:1px solid #d8e2de;border-radius:12px;padding:18px;margin:18px 0}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px}label{display:grid;gap:6px;font-weight:650}input,textarea,button{font:inherit}input:not([type=checkbox]),textarea{width:100%;border:1px solid #afc4ba;border-radius:6px;padding:8px;background:#fbfdfc}button{color:#fff;background:#155745;border:0;border-radius:6px;padding:10px 14px;margin-top:14px;cursor:pointer}button:disabled{opacity:.55;cursor:default}.scroll{overflow:auto}table{width:100%;border-collapse:collapse}caption{text-align:left;font-weight:700;margin-bottom:10px}th,td{padding:8px;border-bottom:1px solid #d8e2de;text-align:left;vertical-align:top}th{background:#e8f1ec}.numeric{text-align:right;white-space:nowrap}#status{color:#803219}.checkbox{display:flex;align-items:center;margin-top:10px}
+</style>
+<script src="/purchase-order.js" defer></script>
+<header>Proforma Desk</header>
+<main>
+<a href="/">Open manual editor</a>
+<h1>Import a purchase order</h1>
+<form id="upload">
+<section>
+<div class="fields">
+<label>Purchase order (PDF)<input required type="file" name="order" accept=".pdf"></label>
+<label>Price catalog (XLSX)<input required type="file" name="catalog" accept=".xlsx"></label>
+<label>Proforma sample template (PDF)<input required type="file" name="template" accept=".pdf"></label>
+<label>Batch summary (optional XLSX)<input type="file" name="summary" accept=".xlsx"></label>
+</div>
+<button id="review" formnovalidate>Review prices</button>
+</section>
+<section id="result" hidden>
+<h2 id="buyer"></h2>
+<p id="reference"></p>
+<div class="scroll"><table><caption>Matched line items</caption><thead><tr><th>Product</th><th>Catalog unit</th><th class="numeric">Qty</th><th class="numeric">Price (USD)</th><th class="numeric">Amount (USD)</th></tr></thead><tbody id="lines"></tbody></table></div>
+<p id="total"></p>
+<label class="checkbox" id="confirm-budget" hidden style="display:none"><input type="checkbox" name="budget_ack" value="yes"> I confirm the difference from the estimated budget.</label>
+<fieldset id="details" disabled>
+<legend>Invoice details</legend>
+<div class="fields">
+<label>Proforma number<input name="number" required></label>
+<label>Invoice date<input name="issued" type="date" required></label>
+<label>Valid until<input name="valid" type="date" required></label>
+<label>Buyer address (up to two lines)<textarea name="address" rows="2" required></textarea></label>
+<label>Payment terms<input name="payment" required></label>
+<label>Delivery terms<input name="delivery" required></label>
+<label>Lead time<input name="lead" required></label>
+</div>
+<button id="generate" type="button">Download invoice PDF</button>
+</fieldset>
+</section>
+<p id="status" role="status"></p>
+</form>
+</main>
+</html>

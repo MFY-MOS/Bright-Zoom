@@ -1,17 +1,23 @@
 # Proforma Desk
 
-Create proforma invoices with a live preview in your browser.
+Create proforma invoices by manually entering details or importing a single PO from PO Generator.
 
 ## Run locally
 
-From the repository root, run:
+From the repository root:
 
 ```sh
-python3 -m http.server 8765 --bind 127.0.0.1 --directory proforma-generator
+python3 -m venv .venv
+.venv/bin/python -m pip install -r proforma-generator/requirements.txt
+.venv/bin/python proforma-generator/serve.py
 ```
 
-Open http://127.0.0.1:8765 in your browser. The app has no install step or network dependencies. Drafts are stored in your browser.
+On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`. Open http://127.0.0.1:8765. The server binds only to loopback and processes the uploaded documents in memory.
 
-Enter invoice details manually or use **Load sample** to try it. Select **Print / Save PDF** when the invoice is ready.
+## Generate from a purchase order
 
-The current version uses a built-in invoice layout and manual entry. The custom invoice template and purchase order and price list imports are pending.
+Open **Import purchase order**. Select the PO Generator PDF, the XLSX price catalog, and the original proforma sample PDF. An optional XLSX batch summary supplies the proforma date and estimated budget for the matching PO ID.
+
+Select **Review prices**. The tool matches product names to the catalog and multiplies each ordered quantity by the listed USD price. Unmatched or duplicate products block export. If the batch estimate differs from the computed total, confirm the difference before export.
+
+Enter the invoice number, dates, address, and commercial terms and select **Download invoice PDF**. Export uses the original sample PDF as its base and supports up to 15 items in the sample's existing table. New field text uses Helvetica. Keep invoice and purchasing files outside the repository.
