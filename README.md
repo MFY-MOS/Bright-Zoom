@@ -4,7 +4,7 @@ Generate single or batch purchase order drafts from an Excel or CSV price list. 
 
 Download drafts as CSV, Excel, or PDF, or choose which formats to include in the batch ZIP.
 
-Enter the buyer company to generate a PO ID. Each new company starts at a random five-digit number and increments by one in the current browser profile. The PO ID is the filename. Every batch ZIP includes an internal Excel summary with the assigned PO IDs.
+Enter the buyer company to generate a PO ID. Each new company starts at a random five-digit number and increments by one in the current browser profile. Each company gets a short code and a stable PO ID pattern. Filenames combine the buyer company name and PO ID. The batch ZIP includes an internal Excel summary with the filenames.
 
 Supplier price estimates are used for matching. PO drafts exported for suppliers contain items and quantities without monetary values.
 

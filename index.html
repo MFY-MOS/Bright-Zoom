@@ -57,7 +57,7 @@
 </section>
 <section>
 <h2>Batch POs</h2>
-<p>Upload the batch template with estimated purchase budget, currency, and buyer company. The PO number becomes the filename. Every ZIP includes an internal Excel summary.</p>
+<p>Upload the batch template with estimated purchase budget, currency, and buyer company. Filenames combine the buyer company and PO ID. Every ZIP includes an internal Excel summary.</p>
 <div class="controls">
 <label>Batch targets<input id="batch-file" type="file" accept=".xlsx,.xls"></label>
 <a class="button" id="batch-template" href="po-batch-template.xlsx" download="po-batch-template.xlsx">Download Excel template</a>
@@ -75,7 +75,7 @@
 </fieldset>
 <p id="batch-status" role="status"></p>
 <div class="scroll" id="batch-results" hidden>
-<table><thead><tr><th>Excel row</th><th>Internal budget</th><th>Currency</th><th>Buyer company</th><th>PO Number / Filename</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
+<table><thead><tr><th>Excel row</th><th>Internal budget</th><th>Currency</th><th>Buyer company</th><th>PO ID</th><th>Filename</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
 </div>
 </section>
 </main>
@@ -670,9 +670,10 @@ form.addEventListener('submit', event => {
     const rows = poRows(catalog, data.lines, buyer, poId);
     byId('po-buyer').hidden = !buyer;
     byId('po-buyer').textContent = buyer ? 'Buyer company: ' + buyer : '';
-    bindPoDownload(download, rows, poId, 'csv', status);
+    const filename = poFileName(buyer, poId);
+    bindPoDownload(download, rows, filename, 'csv', status);
     for (const format of ['xlsx', 'pdf']) {
-      bindPoDownload(byId('download-' + format), rows, poId, format, status);
+      bindPoDownload(byId('download-' + format), rows, filename, format, status);
     }
     total.textContent = 'Purchase order draft';
     results.hidden = false;
@@ -683,6 +684,41 @@ form.addEventListener('submit', event => {
   };
   worker.postMessage({ catalog, currency: code, target: cents, previous });
 });
+
+function companyPoCode(key) {
+  const words = key.normalize('NFD').replace(/\p{M}/gu, '').match(/[A-Z0-9]+/g) || [];
+  const main = words.filter(word => !/^(LIMITED|LTD|LLC|INC|CORP|CO|GMBH|PTE|PLC)$/.test(word));
+  const parts = main.length ? main : words;
+  if (!parts.length) return 'CO';
+  if (parts.length > 1) return parts.map(word => word[0]).join('').slice(0, 5);
+  const word = parts[0];
+  return word.slice(0, Math.min(3, Math.max(1, word.length - 1)));
+}
+
+function formatPoId(prefix, number, style, date) {
+  const sequence = String(number).padStart(5, '0');
+  const year = String(date.getFullYear());
+  const yearMonth = year.slice(-2) + String(date.getMonth() + 1).padStart(2, '0');
+  return [
+    prefix + '-' + year + '-PO-' + sequence,
+    'PO-' + yearMonth + '-' + prefix + '-' + sequence,
+    sequence + '-' + prefix + '-PO',
+    prefix + '-' + sequence + '-' + yearMonth + '-PO'
+  ][style];
+}
+
+function poFileName(buyer, poId) {
+  const clean = buyer.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '-').replace(/\s+/g, ' ').trim();
+  const encoder = new TextEncoder();
+  let name = '', bytes = 0;
+  for (const character of clean) {
+    bytes += encoder.encode(character).length;
+    if (bytes > 150) break;
+    name += character;
+  }
+  name = name.replace(/^\.+|[. ]+$/g, '');
+  return name ? name + ' - ' + poId : poId;
+}
 
 let poCounterDatabase;
 
@@ -703,33 +739,39 @@ async function nextPoId(buyer) {
   }
   const db = await poCounterDatabase;
   const key = buyer.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
-  const company = key.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^A-Z0-9]+/g, '-')
-    .slice(0, 48).replace(/^-+|-+$/g, '') || 'COMPANY';
+  const company = companyPoCode(key);
+  const date = new Date();
+  const styleCount = 4;
+  const preferredStyle = Array.from(key).reduce((value, character) => (Math.imul(value, 31) + character.codePointAt(0)) >>> 0, 0) % styleCount;
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('companies', 'readwrite');
     const store = transaction.objectStore('companies');
     let id;
-    function save(prefix, number) {
-      store.put({prefix, number}, key);
-      id = prefix + '-PO-' + String(number).padStart(5, '0');
+    function save(prefix, number, style) {
+      store.put({prefix, number, style}, key);
+      id = formatPoId(prefix, number, style, date);
     }
     const lookup = store.get(key);
     lookup.onsuccess = () => {
       const current = lookup.result;
-      if (current) {
-        save(current.prefix, current.number + 1);
-      } else {
-        const index = store.index('prefix');
-        function choosePrefix(suffix) {
-          const candidate = company + (suffix > 1 ? '-' + suffix : '');
-          const available = index.getKey(candidate);
-          available.onsuccess = () => {
-            if (available.result === undefined) save(candidate, 10000 + Math.floor(Math.random() * 90000));
-            else choosePrefix(suffix + 1);
-          };
-        }
-        choosePrefix(1);
+      if (Number.isInteger(current?.style)) {
+        save(current.prefix, current.number + 1, current.style);
+        return;
       }
+      const index = store.index('prefix');
+      function choosePrefix(suffix) {
+        const prefix = company + (suffix > 1 ? String(suffix) : '');
+        const available = index.getKey(prefix);
+        available.onsuccess = () => {
+          if (available.result !== undefined && available.result !== key) {
+            choosePrefix(suffix + 1);
+            return;
+          }
+          const number = current ? current.number + 1 : 10000 + Math.floor(Math.random() * 90000);
+          save(prefix, number, preferredStyle);
+        };
+      }
+      choosePrefix(1);
     };
     transaction.oncomplete = () => resolve(id);
     transaction.onabort = () => reject(transaction.error);
@@ -943,7 +985,7 @@ batchDownload.onclick = async () => {
       if ((index & 7) === 7) await new Promise(resolve => setTimeout(resolve, 0));
     }
     const book = XLSX.utils.book_new();
-    const sheet = XLSX.utils.aoa_to_sheet([['Estimated Purchase Budget', 'Currency', 'Buyer Company', 'PO Number / Filename'], ...summary]);
+    const sheet = XLSX.utils.aoa_to_sheet([['Estimated Purchase Budget', 'Currency', 'Buyer Company', 'PO Filename'], ...summary]);
     sheet['!cols'] = [30, 14, 38, 55].map(wch => ({wch}));
     for (let index = 2; index <= summary.length + 1; index++) {
       const amount = sheet['A' + index];
@@ -1012,7 +1054,7 @@ batchGenerate.onclick = async () => {
       const summaryRow = [cents ? cents / 100 : String(entry.amount ?? ''), code, buyer, ''];
       summary.push(summaryRow);
       const row = batchRows.insertRow();
-      for (const value of [entry.row, cents ? money(cents) : String(entry.amount ?? ''), code, buyer, '']) {
+      for (const value of [entry.row, cents ? money(cents) : String(entry.amount ?? ''), code, buyer, '', '']) {
         row.insertCell().textContent = value;
       }
       const outcome = row.insertCell();
@@ -1044,17 +1086,19 @@ batchGenerate.onclick = async () => {
         outcome.textContent = 'Could not save the company’s PO sequence in this browser.';
         continue;
       }
-      summaryRow[3] = poId;
+      const filename = poFileName(buyer, poId);
+      summaryRow[3] = filename;
       row.cells[4].textContent = poId;
+      row.cells[5].textContent = filename;
       const order = poRows(products, result.lines, buyer, poId);
       for (const [format, label] of Object.entries(exportFormats)) {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = 'Download ' + label;
-        bindPoDownload(button, order, poId, format, batchStatus);
+        bindPoDownload(button, order, filename, format, batchStatus);
         outcome.append(button, ' ');
       }
-      orders.push({name:poId, order});
+      orders.push({name:filename, order});
     }
     batchOrders = orders;
     batchSummary = summary;
