@@ -57,15 +57,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local_request():
             return
-        if self.path not in ("/review", "/generate"):
+        if self.path not in ("/review", "/generate", "/draft"):
             self.send_error(404)
             return
         try:
             files, values = self.read_form()
             order = inspect_order(files["order"], files["catalog"], files.get("summary"))
-            if self.path == "/generate":
-                result = fill_template(files["template"], order, values)
-                self.send_content(200, "application/pdf", result, "proforma-invoice.pdf")
+            if self.path != "/review":
+                draft = self.path == "/draft"
+                result = fill_template(files["template"], order, values, draft=draft)
+                filename = "proforma-draft.pdf" if draft else "proforma-invoice.pdf"
+                self.send_content(200, "application/pdf", result, filename)
             else:
                 self.send_content(200, "application/json", json.dumps(order).encode())
         except KeyError:

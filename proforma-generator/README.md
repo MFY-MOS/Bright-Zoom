@@ -20,4 +20,4 @@ Open **Import purchase order**. Select the PO Generator PDF, the XLSX price cata
 
 Select **Review prices**. The tool matches product names to the catalog and multiplies each ordered quantity by the listed USD price. Unmatched or duplicate products block export. If the batch estimate differs from the computed total, confirm the difference before export.
 
-Enter the invoice number, dates, address, and commercial terms and select **Download invoice PDF**. Export uses the original sample PDF as its base and supports up to 15 items in the sample's existing table. New field text uses Helvetica. Keep invoice and purchasing files outside the repository.
+Select **Download draft PDF** to use the details available and leave missing fields blank. For a complete invoice, enter the invoice number, dates, address, and commercial terms and select **Download invoice PDF**. Export uses the original sample PDF as its base and supports up to 15 items in the sample's existing table. New field text uses Helvetica. Keep invoice and purchasing files outside the repository.

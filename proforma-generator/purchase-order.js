@@ -7,6 +7,7 @@ const result = byId('result');
 const status = byId('status');
 const review = byId('review');
 const generate = byId('generate');
+const draft = byId('draft');
 const budget = byId('confirm-budget');
 const amount = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -66,20 +67,26 @@ form.addEventListener('submit', async (event) => {
   }
 });
 
-generate.addEventListener('click', async () => {
-  if (!form.reportValidity()) return;
+async function downloadPDF(isDraft) {
+  if (!isDraft && !form.reportValidity()) return;
   generate.disabled = true;
+  draft.disabled = true;
   status.textContent = 'Filling the PDF template…';
   try {
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(await (await send('/generate')).blob());
-    link.download = form.elements.number.value.trim() + '.pdf';
+    link.href = URL.createObjectURL(await (await send(isDraft ? '/draft' : '/generate')).blob());
+    const number = form.elements.number.value.trim();
+    link.download = isDraft ? (number || byId('reference').textContent) + ' - DRAFT.pdf' : number + '.pdf';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-    status.textContent = 'Invoice PDF generated.';
+    status.textContent = isDraft ? 'Draft PDF generated.' : 'Invoice PDF generated.';
   } catch (error) {
     status.textContent = error.message;
   } finally {
     generate.disabled = false;
+    draft.disabled = false;
   }
-});
+}
+
+draft.addEventListener('click', () => downloadPDF(true));
+generate.addEventListener('click', () => downloadPDF(false));

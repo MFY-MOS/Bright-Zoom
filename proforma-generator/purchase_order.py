@@ -90,6 +90,8 @@ def inspect_order(po, catalog, summary=None):
 
 
 def add_text(page, value, x, baseline, width, size=9, align=0, rows=1, color=(.192, .192, .192)):
+    if not value.strip():
+        return
     font = pdf.Font("helv")
     words = value.split()
     lines = []
@@ -110,17 +112,18 @@ def add_text(page, value, x, baseline, width, size=9, align=0, rows=1, color=(.1
                          fontsize=size, fontname="helv", color=color)
 
 
-def fill_template(template, order, fields):
+def fill_template(template, order, fields, *, draft=False):
     if order["total"] is None:
         raise ValueError("Resolve all price matches before generating the invoice.")
     if order["budget"] is not None and order["budget"] != order["total"] and fields.get("budget_ack") != "yes":
         raise ValueError("Confirm the difference from the estimated budget before generating.")
-    missing = [name for name in FIELDS if not fields.get(name, "").strip()]
-    if missing:
+    fields = {name: fields.get(name, "").strip() for name in FIELDS}
+    fields["issued"] = fields["issued"] or order["issued"]
+    if not draft and not all(fields.values()):
         raise ValueError("Complete invoice number, both dates, buyer address, and all three terms.")
-    issued = date.fromisoformat(fields["issued"])
-    valid = date.fromisoformat(fields["valid"])
-    if valid < issued:
+    issued = date.fromisoformat(fields["issued"]) if fields["issued"] else None
+    valid = date.fromisoformat(fields["valid"]) if fields["valid"] else None
+    if issued and valid and valid < issued:
         raise ValueError("Valid-until date must be on or after the invoice date.")
     address = [line.strip() for line in fields["address"].splitlines() if line.strip()]
     if len(address) > 2:
@@ -143,8 +146,8 @@ def fill_template(template, order, fields):
             page.add_redact_annot(pdf.Rect(region), fill=False, cross_out=False)
         page.apply_redactions(images=0, graphics=0)
         add_text(page, fields["number"], 410, 197, 114, align=1)
-        add_text(page, issued.isoformat(), 410, 213, 114, align=1)
-        add_text(page, valid.isoformat(), 410, 229, 114, align=1)
+        add_text(page, fields["issued"], 410, 213, 114, align=1)
+        add_text(page, fields["valid"], 410, 229, 114, align=1)
         add_text(page, order["buyer"], 71.5, 297, 220, size=10)
         for index, line in enumerate(address):
             add_text(page, line, 71.5, 312 + index * 13, 220)
@@ -163,4 +166,6 @@ def fill_template(template, order, fields):
         words = f"{num2words(dollars).capitalize()} US dollars and {cents:02d}/100"
         add_text(page, words, 59.5, 634, 225, size=8, rows=2)
         add_text(page, f"{total:,.2f}", 422, 625, 102, size=11, align=1, color=(1, 1, 1))
+        if draft:
+            document.set_metadata({**document.metadata, "title": f"Draft proforma invoice for {order['po_id']}"})
         return document.tobytes(garbage=4, deflate=True)
