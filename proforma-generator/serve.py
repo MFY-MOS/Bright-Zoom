@@ -21,6 +21,14 @@ STATIC = {
     "/purchase-order": ("purchase-order.html", "text/html"),
     "/purchase-order.html": ("purchase-order.html", "text/html"),
     "/browser-engine.mjs": ("browser-engine.mjs", "text/javascript"),
+    "/document-tools.mjs": ("document-tools.mjs", "text/javascript"),
+    "/bulk-engine.mjs": ("bulk-engine.mjs", "text/javascript"),
+    "/bulk.html": ("bulk.html", "text/html"),
+    "/bulk.js": ("bulk.js", "text/javascript"),
+    "/import.css": ("import.css", "text/css"),
+    "/Proforma-Bulk-Import-Template.xlsx": (
+        "Proforma-Bulk-Import-Template.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ),
     "/purchase-order.js": ("purchase-order.js", "text/javascript"),
 }
 
@@ -54,7 +62,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         filename, type_ = STATIC[self.path]
-        self.send_content(200, type_ + "; charset=utf-8", (ROOT / filename).read_bytes())
+        self.send_content(200, type_, (ROOT / filename).read_bytes())
 
     def do_POST(self):
         if not self.local_request():

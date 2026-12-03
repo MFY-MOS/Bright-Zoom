@@ -1,4 +1,4 @@
-'use strict';
+import { modules } from './document-tools.mjs';
 
 const byId = (id) => document.getElementById(id);
 const form = byId('upload');
@@ -11,22 +11,7 @@ const draft = byId('draft');
 const budget = byId('confirm-budget');
 const amount = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-let dependencies;
 let current;
-
-async function modules() {
-  dependencies ||= Promise.all([
-    import('https://cdn.jsdelivr.net/npm/mupdf@1.28.6/dist/mupdf.js'),
-    import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs'),
-    import('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm'),
-    import('./browser-engine.mjs'),
-  ]).then(([mupdf, xlsx, pdfLib, engine]) => ({ mupdf, xlsx, pdfLib, ...engine }))
-    .catch((error) => {
-      dependencies = undefined;
-      throw new Error('Could not load the document tools. Check your internet connection and retry.', { cause: error });
-    });
-  return dependencies;
-}
 
 async function readFiles() {
   const names = ['order', 'catalog', 'template', 'summary'];

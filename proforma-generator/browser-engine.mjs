@@ -11,6 +11,53 @@ function readCents(value) {
   return Number.isSafeInteger(cents) ? cents : null;
 }
 
+function workbookRows(xlsx, bytes) {
+  const book = xlsx.read(bytes, { type: 'array' });
+  return {
+    rows: xlsx.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]),
+    date1904: Boolean(book.Workbook?.WBProps?.date1904),
+  };
+}
+
+export function spreadsheetDate(xlsx, date, date1904) {
+  const decoded = typeof date === 'number' ? xlsx.SSF.parse_date_code(date, { date1904 }) : null;
+  const value = decoded
+    ? [decoded.y, decoded.m, decoded.d].map((part) => String(part).padStart(2, '0')).join('-')
+    : String(date ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const timestamp = Date.parse(value + 'T00:00:00Z');
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value ? value : '';
+}
+
+export function readCatalog(xlsx, bytes) {
+  const prices = new Map();
+  for (const row of workbookRows(xlsx, bytes).rows) {
+    if (!row.Product) continue;
+    const key = normalize(row.Product);
+    if (!prices.has(key)) prices.set(key, []);
+    prices.get(key).push(row);
+  }
+  return prices;
+}
+
+export function priceLines(prices, items) {
+  let totalCents = 0;
+  const lines = items.map(({ name, quantity }) => {
+    const matches = prices.get(normalize(name)) || [];
+    if (matches.length !== 1) {
+      return { name, quantity, error: matches.length ? 'Multiple catalog matches' : 'No exact catalog match' };
+    }
+    const price = readCents(matches[0]['Sale price (USD)']);
+    const amount = price * quantity;
+    if (price === null || !Number.isSafeInteger(amount) || !Number.isSafeInteger(totalCents + amount)) {
+      return { name, quantity, error: 'Invalid USD price or line amount' };
+    }
+    totalCents += amount;
+    return { name, quantity, unit: matches[0]['Selling unit'] || '', price: money(price), amount: money(amount) };
+  });
+  return { lines, total: lines.some((line) => line.error) ? null : money(totalCents) };
+}
+
 export function inspectOrder({ mupdf, xlsx }, po, catalog, summary) {
   const doc = mupdf.Document.openDocument(po, 'application/pdf');
   const rows = [];
@@ -35,20 +82,6 @@ export function inspectOrder({ mupdf, xlsx }, po, catalog, summary) {
   }
   const po_id = reference.text.slice('PO ID:'.length).trim();
   const buyer = company.text.slice('Buyer company:'.length).trim();
-  const workbookRows = (bytes) => {
-    const book = xlsx.read(bytes, { type: 'array' });
-    return {
-      rows: xlsx.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]),
-      date1904: Boolean(book.Workbook?.WBProps?.date1904),
-    };
-  };
-  const prices = new Map();
-  for (const row of workbookRows(catalog).rows) {
-    if (!row.Product) continue;
-    const key = normalize(row.Product);
-    if (!prices.has(key)) prices.set(key, []);
-    prices.get(key).push(row);
-  }
   const items = rows.slice(header + 1).filter(({ text }) => text.trim() && !['Product', 'Total units'].includes(text.trim()));
   const lines = [];
   let description = [];
@@ -65,42 +98,25 @@ export function inspectOrder({ mupdf, xlsx }, po, catalog, summary) {
       throw new Error('A purchase order line could not be read.');
     }
     description = [];
-    const matches = prices.get(normalize(name)) || [];
-    const line = { name, quantity };
-    if (matches.length !== 1) {
-      line.error = matches.length ? 'Multiple catalog matches' : 'No exact catalog match';
-    } else {
-      const price = readCents(matches[0]['Sale price (USD)']);
-      const amount = price * quantity;
-      if (price === null || !Number.isSafeInteger(amount) || !Number.isSafeInteger(totalCents + amount)) {
-        line.error = 'Invalid USD price or line amount';
-      } else {
-        line.unit = matches[0]['Selling unit'] || '';
-        line.price = money(price);
-        line.amount = money(amount);
-        totalCents += amount;
-      }
-    }
-    lines.push(line);
+    lines.push({ name, quantity });
   }
   if (!lines.length || description.length) throw new Error('The purchase order table could not be read.');
+  const priced = priceLines(readCatalog(xlsx, catalog), lines);
   let budget = null;
   let issued = '';
   if (summary) {
-    const { rows: summaryRows, date1904 } = workbookRows(summary);
+    const { rows: summaryRows, date1904 } = workbookRows(xlsx, summary);
     const matches = summaryRows.filter((row) => String(row['PO ID']).trim() === po_id);
     if (matches.length !== 1 || normalize(matches[0]['Buyer Company']) !== normalize(buyer)) {
       throw new Error('The batch summary must contain one matching PO ID and buyer.');
     }
     if (matches[0].Currency !== 'USD') throw new Error('This template requires a USD batch summary entry.');
     const date = matches[0]['Proforma Invoice Date'];
-    const decoded = typeof date === 'number' ? xlsx.SSF.parse_date_code(date, { date1904 }) : null;
-    if (decoded) issued = [decoded.y, decoded.m, decoded.d].map((value) => String(value).padStart(2, '0')).join('-');
-    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) issued = date;
+    issued = spreadsheetDate(xlsx, date, date1904);
     const estimate = readCents(matches[0]['Estimated Purchase Budget']);
     if (estimate !== null) budget = money(estimate);
   }
-  return { po_id, buyer, lines, issued, budget, total: lines.some((line) => line.error) ? null : money(totalCents) };
+  return { po_id, buyer, issued, budget, ...priced };
 }
 
 const small = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',

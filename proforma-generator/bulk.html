@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bulk proforma invoices · Proforma Desk</title>
+<link rel="stylesheet" href="./import.css">
+<script type="module" src="./bulk.js"></script>
+<header>Proforma Desk</header>
+<main>
+<nav aria-label="Invoice tools"><a href="./">Manual editor</a> · <a href="./purchase-order.html">Single purchase order</a></nav>
+<h1>Bulk proforma invoices</h1>
+<section>
+<h2>Prepare your batch</h2>
+<p>Use <strong>Invoices</strong> for one row per invoice and <strong>Line Items</strong> for one row per product. Use the same proforma number on both sheets.</p>
+<p>Enter the buyer, invoice date, validity date, address, payment terms, delivery terms, and lead time on <strong>Invoices</strong>. For each line item, enter the catalog product name and quantity in the catalog selling unit.</p>
+<a href="./Proforma-Bulk-Import-Template.xlsx" download>Download Excel template</a>
+</section>
+<form id="batch">
+<section>
+<h2>Upload your files</h2>
+<div class="fields">
+<label>Completed batch workbook (XLSX)<input type="file" required name="batch" accept=".xlsx"></label>
+<label>Price catalog (XLSX)<input type="file" required name="catalog" accept=".xlsx"></label>
+<label>Original proforma template (PDF)<input type="file" required name="template" accept=".pdf"></label>
+</div>
+<button id="review">Review batch</button>
+</section>
+</form>
+<section id="results" hidden>
+<h2>Batch review</h2>
+<div class="scroll"><table><thead><tr><th>Proforma number</th><th>Buyer</th><th>Items</th><th class="numeric">Total (USD)</th></tr></thead><tbody id="invoices"></tbody></table></div>
+<ul id="errors"></ul>
+<button id="download" type="button">Download invoice ZIP</button>
+</section>
+<p id="status" role="status"></p>
+</main>
+</html>
