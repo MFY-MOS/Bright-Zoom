@@ -14,10 +14,11 @@
 .batch-format-controls label{display:inline-flex;align-items:center;gap:6px}
 .batch-format-controls input{min-height:auto;accent-color:#075b50}
 #price-list-mapping{margin-top:16px} #price-list-mapping summary{cursor:pointer;font-weight:650}
+.remember-price-list{display:inline-flex;align-items:center;gap:6px;margin-top:12px}.remember-price-list input{min-height:auto;accent-color:#075b50}#price-storage-status:empty{display:none}
 </style>
 <main>
 <h1>PO Generator</h1>
-<p>Upload your supplier price list for this session, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
+<p>Load your supplier price list, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
 <form id="form">
 <div class="controls">
 <label>Price list<input id="file" type="file" accept=".xlsx,.xls,.csv"></label>
@@ -27,6 +28,8 @@
 <label>PO creation date<input id="po-date" type="date" required></label>
 <button id="generate" disabled>Generate</button>
 </div>
+<label class="remember-price-list"><input id="remember-price-list" type="checkbox"> Remember price list in this browser</label>
+<p id="price-storage-status" role="status"></p>
 <details id="price-list-mapping" hidden>
 <summary>Price list column mapping</summary>
 <p>Review the detected fields or choose columns manually. A single price column needs a currency column or a default currency.</p>
@@ -489,15 +492,17 @@ function refreshBatchButton() {
   batchGenerate.disabled = batchRunning || batchExporting || loading || !catalog || !batchFile.files.length;
 }
 let selection = 0;
+let catalogRecord;
 
 function showCatalog(record) {
+  catalogRecord = record;
   catalog = record?.products;
   availableCurrencies = new Set(['USD','HKD'].filter(code => catalog?.some(product => product[code])));
   for (const option of currency.options) option.disabled = Boolean(catalog) && !availableCurrencies.has(option.value);
   if (catalog && !availableCurrencies.has(currency.value)) currency.value = [...availableCurrencies][0];
   lastRequest = lastKey = null;
   catalogInfo.textContent = record
-    ? record.name + ' · ' + catalog.length.toLocaleString('en-US') + ' products loaded for this session. Available prices: ' + [...availableCurrencies].join(', ') + '.'
+    ? record.name + ' · ' + catalog.length.toLocaleString('en-US') + ' products loaded. Available prices: ' + [...availableCurrencies].join(', ') + '.'
     : '';
   const warning = byId('catalog-warning');
   const report = record?.report;
@@ -559,6 +564,7 @@ function applyPriceMapping() {
   try {
     const products = importer.read(priceWorkbook, mapSheet.value, Number(mapHeader.value), columns, report);
     showCatalog({name:priceFilename + ' · ' + mapSheet.value, products, report});
+    if (rememberPriceList.checked) storeCurrentPriceList();
     mappingPanel.open = false;
   } catch (error) {
     showCatalog(null);
@@ -611,6 +617,65 @@ file.addEventListener('change', async () => {
   } finally {
     if (current === selection) file.value = '';
   }
+});
+
+const rememberPriceList = byId('remember-price-list');
+const priceStorageStatus = byId('price-storage-status');
+let priceListStorage;
+let storageRevision = 0;
+
+function priceListStorageOperation(mode, record) {
+  if (!priceListStorage) {
+    priceListStorage = new Promise((resolve, reject) => {
+      const request = indexedDB.open('po-generator-price-list', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('priceLists');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('Price-list storage is busy.'));
+    }).catch(error => {
+      priceListStorage = undefined;
+      throw error;
+    });
+  }
+  return priceListStorage.then(db => new Promise((resolve, reject) => {
+    const transaction = db.transaction('priceLists', mode === 'read' ? 'readonly' : 'readwrite');
+    const store = transaction.objectStore('priceLists');
+    const request = mode === 'read' ? store.get('current') :
+      mode === 'save' ? store.put(record, 'current') : store.delete('current');
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error);
+  }));
+}
+
+async function storeCurrentPriceList() {
+  const revision = ++storageRevision;
+  const enabled = rememberPriceList.checked;
+  if (enabled && !catalogRecord) {
+    priceStorageStatus.textContent = 'Upload a price list to remember it.';
+    return;
+  }
+  try {
+    priceStorageStatus.textContent = enabled ? 'Saving price list…' : 'Removing saved price list…';
+    await priceListStorageOperation(enabled ? 'save' : 'delete', catalogRecord);
+    if (revision === storageRevision) priceStorageStatus.textContent = enabled
+      ? 'Price list saved in this browser.'
+      : 'The price list will be cleared when this page reloads.';
+  } catch {
+    if (revision === storageRevision) priceStorageStatus.textContent = enabled
+      ? 'Could not save the price list. Upload it again after refreshing.'
+      : 'Could not remove the saved price list from this browser.';
+  }
+}
+
+rememberPriceList.addEventListener('change', storeCurrentPriceList);
+
+priceListStorageOperation('read').then(record => {
+  if (!record?.products?.length || selection || storageRevision) return;
+  rememberPriceList.checked = true;
+  showCatalog(record);
+  priceStorageStatus.textContent = 'Price list restored from this browser.';
+}).catch(() => {
+  if (!storageRevision) priceStorageStatus.textContent = 'Browser storage is unavailable. Upload a price list for this session.';
 });
 
 currency.addEventListener('change', clearResult);
