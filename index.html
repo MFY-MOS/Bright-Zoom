@@ -78,6 +78,15 @@
 <table><thead><tr><th>Excel row</th><th>Internal budget</th><th>Currency</th><th>Buyer company</th><th>PO ID</th><th>Filename</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
 </div>
 </section>
+<section>
+<details id="po-numbering">
+<summary>PO Numbering Register</summary>
+<p>Saved in this browser. Starting Number and Last PO ID may be blank for older records.</p>
+<button id="download-po-numbering" type="button" disabled>Download numbering register</button>
+<p id="po-numbering-status" role="status"></p>
+<div class="scroll"><table><thead><tr><th>Buyer Company</th><th>Company Code</th><th>PO ID Format</th><th>Starting Number</th><th>Last Number</th><th>Next Number</th><th>Last PO ID</th></tr></thead><tbody id="po-numbering-rows"></tbody></table></div>
+</details>
+</section>
 </main>
 <script>
 /*! xlsx.js (C) 2013-present SheetJS -- http://sheetjs.com */
@@ -722,7 +731,7 @@ function poFileName(buyer, poId) {
 
 let poCounterDatabase;
 
-async function nextPoId(buyer) {
+function openPoCounterDatabase() {
   if (!poCounterDatabase) {
     poCounterDatabase = new Promise((resolve, reject) => {
       const request = indexedDB.open('po-generator-sequences', 1);
@@ -737,7 +746,11 @@ async function nextPoId(buyer) {
       throw error;
     });
   }
-  const db = await poCounterDatabase;
+  return poCounterDatabase;
+}
+
+async function nextPoId(buyer) {
+  const db = await openPoCounterDatabase();
   const key = buyer.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
   const company = companyPoCode(key);
   const date = new Date();
@@ -747,15 +760,17 @@ async function nextPoId(buyer) {
     const transaction = db.transaction('companies', 'readwrite');
     const store = transaction.objectStore('companies');
     let id;
-    function save(prefix, number, style) {
-      store.put({prefix, number, style}, key);
+    function save(prefix, number, style, start) {
       id = formatPoId(prefix, number, style, date);
+      const record = {buyer:buyer.trim(), prefix, number, style, lastId:id};
+      if (start !== undefined) record.start = start;
+      store.put(record, key);
     }
     const lookup = store.get(key);
     lookup.onsuccess = () => {
       const current = lookup.result;
       if (Number.isInteger(current?.style)) {
-        save(current.prefix, current.number + 1, current.style);
+        save(current.prefix, current.number + 1, current.style, current.start);
         return;
       }
       const index = store.index('prefix');
@@ -768,12 +783,15 @@ async function nextPoId(buyer) {
             return;
           }
           const number = current ? current.number + 1 : 10000 + Math.floor(Math.random() * 90000);
-          save(prefix, number, preferredStyle);
+          save(prefix, number, preferredStyle, current ? current.start : number);
         };
       }
       choosePrefix(1);
     };
-    transaction.oncomplete = () => resolve(id);
+    transaction.oncomplete = () => {
+      resolve(id);
+      if (register.open && !batchRunning) refreshNumberingRegister();
+    };
     transaction.onabort = () => reject(transaction.error);
   });
 }
@@ -954,6 +972,67 @@ function saveFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const numberingFormats = [
+  'CODE-YYYY-PO-NUMBER', 'PO-YYMM-CODE-NUMBER',
+  'NUMBER-CODE-PO', 'CODE-NUMBER-YYMM-PO'
+];
+const register = byId('po-numbering');
+const registerRows = byId('po-numbering-rows');
+const registerStatus = byId('po-numbering-status');
+const registerDownload = byId('download-po-numbering');
+const registerHeaders = ['Buyer Company', 'Company Code', 'PO ID Format', 'Starting Number', 'Last Number', 'Next Number', 'Last PO ID'];
+
+async function readNumberingRegister() {
+  const db = await openPoCounterDatabase();
+  const records = await new Promise((resolve, reject) => {
+    const tx = db.transaction('companies', 'readonly');
+    const store = tx.objectStore('companies');
+    const values = store.getAll();
+    const keys = store.getAllKeys();
+    tx.oncomplete = () => resolve(values.result.map((record, index) => [keys.result[index], record]));
+    tx.onabort = () => reject(tx.error);
+  });
+  return records.map(([key, record]) => [
+    record.buyer || key, record.style === undefined ? companyPoCode(key) : record.prefix,
+    numberingFormats[record.style] || 'Assigned on next draft',
+    record.start ?? '', record.number, record.number + 1, record.lastId || ''
+  ]).sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+async function refreshNumberingRegister() {
+  try {
+    const rows = await readNumberingRegister();
+    registerRows.replaceChildren();
+    for (const row of rows) {
+      const tr = registerRows.insertRow();
+      for (const value of row) tr.insertCell().textContent = value;
+    }
+    registerDownload.disabled = !rows.length;
+    registerStatus.textContent = rows.length ? '' : 'No company sequences have been recorded yet.';
+  } catch {
+    registerDownload.disabled = true;
+    registerStatus.textContent = 'Could not read the PO numbering register from this browser.';
+  }
+}
+
+register.addEventListener('toggle', () => {
+  if (register.open) refreshNumberingRegister();
+});
+registerDownload.onclick = async () => {
+  try {
+    const rows = await readNumberingRegister();
+    if (!rows.length) return;
+    const sheet = XLSX.utils.aoa_to_sheet([registerHeaders, ...rows]);
+    sheet['!cols'] = [36, 16, 30, 19, 14, 14, 32].map(wch => ({wch}));
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'PO Numbering');
+    const bytes = XLSX.write(book, {bookType:'xlsx', type:'array', compression:true});
+    saveFile(new Blob([bytes], {type:exportMimeTypes.xlsx}), 'po-numbering-register.xlsx');
+  } catch {
+    registerStatus.textContent = 'Could not download the PO numbering register.';
+  }
+};
+
 function clearBatchDownload() {
   batchOrders = [];
   batchSummary = [];
@@ -1111,6 +1190,7 @@ batchGenerate.onclick = async () => {
     batchWorker?.terminate();
     batchRunning = batchFile.disabled = false;
     refreshBatchButton();
+    if (register.open) refreshNumberingRegister();
   }
 };
 </script>

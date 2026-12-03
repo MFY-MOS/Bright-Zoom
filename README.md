@@ -9,3 +9,5 @@ Enter the buyer company to generate a PO ID. Each new company starts at a random
 Supplier price estimates are used for matching. PO drafts exported for suppliers contain items and quantities without monetary values.
 
 The importer detects common price-list headers. Use Price list column mapping to choose the worksheet, header row, price columns, currency, or pricing unit manually.
+
+The PO Numbering Register can be downloaded as an Excel record of the company patterns and sequence numbers saved in the current browser.
