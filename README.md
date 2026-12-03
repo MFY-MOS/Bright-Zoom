@@ -12,4 +12,4 @@ The importer detects common price-list headers. Use Price list column mapping to
 
 The PO Numbering Register can be downloaded as an Excel record of the company patterns and sequence numbers saved in the current browser.
 
-Batch input columns can be reordered. A Purchase Order Creation Date header supplies the date in each export and in date-based IDs. When omitted, the generator uses the current local date.
+Batch input columns can be reordered. A Purchase Order Creation Date header supplies the date in each export and in date-based IDs. A date is required for each draft. The generator flags missing or invalid dates.
