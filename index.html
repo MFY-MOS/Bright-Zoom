@@ -16,7 +16,7 @@
 </style>
 <main>
 <h1>PO Generator</h1>
-<p>Upload your Excel price list for this session, select a currency, and enter the PO total. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
+<p>Upload your Excel price list for this session, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
 <form id="form">
 <div class="controls">
 <label>Excel price list<input id="file" type="file" accept=".xlsx"></label>
@@ -34,7 +34,7 @@
 <p id="po-id"></p>
 <p id="po-buyer" hidden></p>
 <div class="toolbar"><h2 id="total"></h2><button id="download" type="button">Download CSV</button><button id="download-xlsx" type="button">Download Excel</button><button id="download-pdf" type="button">Download PDF</button></div>
-<div class="scroll"><table><thead><tr><th>Product</th><th>Listed unit</th><th>Units per pack</th><th>Packs</th><th>Total units</th><th>Unit price</th><th>Line total</th></tr></thead><tbody id="lines"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>Product</th><th>Listed unit</th><th>Units per pack</th><th>Packs</th><th>Total units</th></tr></thead><tbody id="lines"></tbody></table></div>
 </section>
 <section>
 <h2>Batch POs</h2>
@@ -56,7 +56,7 @@
 </fieldset>
 <p id="batch-status" role="status"></p>
 <div class="scroll" id="batch-results" hidden>
-<table><thead><tr><th>Excel row</th><th>Target</th><th>Currency</th><th>Buyer company</th><th>PO ID</th><th>Output filename (without extension)</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
+<table><thead><tr><th>Excel row</th><th>Internal target</th><th>Currency</th><th>Buyer company</th><th>PO ID</th><th>Output filename (without extension)</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
 </div>
 </section>
 </main>
@@ -474,18 +474,18 @@ form.addEventListener('submit', event => {
       const supplier = document.createElement('small');
       supplier.textContent = product.supplier;
       row.cells[0].append(supplier);
-      for (const value of [product.unit, product.pack, item.packs, units, product[code], money(item.cents)]) {
+      for (const value of [product.unit, product.pack, item.packs, units]) {
         row.insertCell().textContent = value;
       }
     }
-    const rows = poRows(catalog, data.lines, code, cents, buyer, poId);
+    const rows = poRows(catalog, data.lines, buyer, poId);
     byId('po-buyer').hidden = !buyer;
     byId('po-buyer').textContent = buyer ? 'Buyer company: ' + buyer : '';
     bindPoDownload(download, rows, outputName, 'csv', status);
     for (const format of ['xlsx', 'pdf']) {
       bindPoDownload(byId('download-' + format), rows, outputName, format, status);
     }
-    total.textContent = 'PO total · ' + code + ' ' + (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 });
+    total.textContent = 'Purchase order draft';
     results.hidden = false;
     status.textContent = data.key === previous ? 'The search returned the same exact match.' : 'Exact match found.';
     lastRequest = request;
@@ -561,18 +561,15 @@ function poFilename(value, fallback) {
   return name || fallback;
 }
 
-const poHeaders = ['Product', 'Supplier', 'Listed unit', 'Units per pack', 'Packs', 'Total units', 'Currency', 'Unit price', 'Line total'];
+const poHeaders = ['Product', 'Supplier', 'Listed unit', 'Units per pack', 'Packs', 'Total units'];
 const exportFormats = {csv: 'CSV', xlsx: 'Excel', pdf: 'PDF'};
 
-function poRows(products, matched, code, cents, buyer, poId) {
-  const rows = matched.map(item => {
+function poRows(products, matched, buyer, poId) {
+  return matched.map(item => {
     const product = products[item.index];
     return [product.name, product.supplier || '', product.unit, product.pack,
-      item.packs, product.pack * item.packs, code, product[code], money(item.cents)];
+      item.packs, product.pack * item.packs, buyer, poId];
   });
-  rows.push(['Grand total', '', '', '', '', '', code, '', money(cents)]);
-  for (const row of rows) row.push(buyer, poId);
-  return rows;
 }
 
 function poExportHeaders() {
@@ -580,21 +577,13 @@ function poExportHeaders() {
 }
 
 function poCsv(rows) {
-  const escaped = rows.map(row => [safeText(row[0]), safeText(row[1]), safeText(row[2]), ...row.slice(3).map((value, index) => index === 6 ? safeText(value) : value)]);
+  const escaped = rows.map(row => row.map(value => typeof value === 'string' ? safeText(value) : value));
   return '\uFEFF' + [poExportHeaders(), ...escaped].map(row => row.map(csvCell).join(',')).join('\r\n');
 }
 
 function poExcel(rows) {
-  const values = rows.map(row => row.map((value, column) => (
-    value !== '' && [7, 8].includes(column) ? Number(value) : value
-  )));
-  const sheet = XLSX.utils.aoa_to_sheet([poExportHeaders(), ...values]);
-  sheet['!cols'] = [58, 30, 15, 15, 10, 14, 12, 19, 19, 34, 32].map(wch => ({wch}));
-  for (let index = 0; index < rows.length; index++) {
-    const unitPrice = sheet['H' + (index + 2)];
-    if (unitPrice?.t === 'n') unitPrice.z = '0.00#############';
-    sheet['I' + (index + 2)].z = '#,##0.00';
-  }
+  const sheet = XLSX.utils.aoa_to_sheet([poExportHeaders(), ...rows]);
+  sheet['!cols'] = [58, 30, 15, 15, 10, 14, 34, 32].map(wch => ({wch}));
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, 'PO Draft');
   return XLSX.write(book, {bookType: 'xlsx', type: 'array', compression: true});
@@ -607,7 +596,7 @@ async function poPdf(rows, name) {
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
-  const widths = [212, 130, 53, 65, 42, 62, 50, 85, 80];
+  const widths = [310, 188, 65, 82, 55, 82];
   const pageWidth = 842, pageHeight = 595, margin = 30, size = 8;
   const tableWidth = widths.reduce((sum, width) => sum + width, 0);
   let page, y;
@@ -683,6 +672,7 @@ async function poPdf(rows, name) {
     const [buyer, poId] = rows[0].slice(poHeaders.length);
     const details = ['PO ID: ' + poId, 'Buyer company: ' + buyer];
     if (name !== poId) details.push(name);
+    details.push('Please provide a pro forma invoice with current rates for the quantities below.');
     for (const line of details.flatMap(detail => wrap(detail, tableWidth, regular, 10))) {
       await draw(line, margin, y - 10, regular, 10);
       y -= 13;
@@ -692,8 +682,8 @@ async function poPdf(rows, name) {
   }
 
   await newPage();
-  for (const [index, row] of rows.entries()) {
-    const font = index === rows.length - 1 ? bold : regular;
+  for (const row of rows) {
+    const font = regular;
     const cells = row.slice(0, poHeaders.length).map((value, column) => wrap(value, widths[column] - 6, font, size));
     const lineCount = Math.max(...cells.map(lines => lines.length));
     for (let start = 0; start < lineCount;) {
@@ -859,7 +849,7 @@ batchGenerate.onclick = async () => {
       usedNames.add(name.toLowerCase());
       row.cells[4].textContent = poId;
       row.cells[5].textContent = name;
-      const order = poRows(products, result.lines, code, cents, buyer, poId);
+      const order = poRows(products, result.lines, buyer, poId);
       for (const [format, label] of Object.entries(exportFormats)) {
         const button = document.createElement('button');
         button.type = 'button';
