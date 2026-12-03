@@ -22,8 +22,8 @@
 <label>Excel price list<input id="file" type="file" accept=".xlsx"></label>
 <label>Currency<select id="currency"><option>USD</option><option>HKD</option></select></label>
 <label>Target amount<input id="target" inputmode="decimal" placeholder="1,000.00" required></label>
-<label>Output filename <input id="filename" maxlength="180" placeholder="PO-001"></label>
-<label>Buyer company<input id="buyer" maxlength="200" placeholder="Purchasing company"></label>
+<label>Output filename <input id="filename" maxlength="180" placeholder="Defaults to PO ID"></label>
+<label>Buyer company<input id="buyer" maxlength="200" required placeholder="Purchasing company"></label>
 <button id="generate" disabled>Generate</button>
 </div>
 <p id="catalog-info" aria-live="polite"></p>
@@ -31,13 +31,14 @@
 <p id="status" role="status"></p>
 </form>
 <section id="results" hidden>
+<p id="po-id"></p>
 <p id="po-buyer" hidden></p>
 <div class="toolbar"><h2 id="total"></h2><button id="download" type="button">Download CSV</button><button id="download-xlsx" type="button">Download Excel</button><button id="download-pdf" type="button">Download PDF</button></div>
 <div class="scroll"><table><thead><tr><th>Product</th><th>Listed unit</th><th>Units per pack</th><th>Packs</th><th>Total units</th><th>Unit price</th><th>Line total</th></tr></thead><tbody id="lines"></tbody></table></div>
 </section>
 <section>
 <h2>Batch POs</h2>
-<p>Upload an Excel file with target amounts in column A and filenames in column B on the first worksheet. The first row can be a header. Column C is optional. Enter USD or HKD for each row, or leave it blank to use the currency selected above. Enter the purchasing company in column D.</p>
+<p>Upload an Excel file with target amounts in column A and optional filenames in column B on the first worksheet. The first row can be a header. Column C is optional. Enter USD or HKD for each row, or leave it blank to use the currency selected above. Enter the purchasing company in column D to generate its PO ID. Company sequences are saved in this browser.</p>
 <div class="controls">
 <label>Batch targets<input id="batch-file" type="file" accept=".xlsx,.xls"></label>
 <a class="button" id="batch-template" href="batch-template.xlsx" download>Download Excel template</a>
@@ -55,7 +56,7 @@
 </fieldset>
 <p id="batch-status" role="status"></p>
 <div class="scroll" id="batch-results" hidden>
-<table><thead><tr><th>Excel row</th><th>Target</th><th>Currency</th><th>Buyer company</th><th>Output filename (without extension)</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
+<table><thead><tr><th>Excel row</th><th>Target</th><th>Currency</th><th>Buyer company</th><th>PO ID</th><th>Output filename (without extension)</th><th>Result</th></tr></thead><tbody id="batch-rows"></tbody></table>
 </div>
 </section>
 </main>
@@ -342,7 +343,7 @@ const catalogInfo = byId('catalog-info');
 let catalog, worker, lastRequest, lastKey;
 let loading = false;
 if (location.protocol === 'file:') {
-  byId('batch-template').href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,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';
+  byId('batch-template').href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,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';
 }
 const batchFile = byId('batch-file');
 const batchGenerate = byId('batch-generate');
@@ -428,7 +429,11 @@ form.addEventListener('submit', event => {
   }
   const code = currency.value;
   const buyer = byId('buyer').value.trim();
-  const outputName = poFilename(byId('filename').value, 'po-' + code);
+  if (!buyer) {
+    status.textContent = 'Enter the buyer company to generate a PO ID.';
+    return;
+  }
+  const filename = byId('filename').value;
   const request = code + ':' + cents;
   const previous = request === lastRequest ? lastKey : '';
   generate.disabled = true;
@@ -438,14 +443,28 @@ form.addEventListener('submit', event => {
     clearResult();
     status.textContent = 'The browser could not run the search. Open this file in a current version of Chrome, Edge, Firefox, or Safari.';
   };
-  worker.onmessage = ({ data }) => {
-    clearResult();
+  const currentWorker = worker;
+  worker.onmessage = async ({ data }) => {
     if (!data.lines) {
+      clearResult();
       status.textContent = data.error || (data.limited
         ? 'The search reached its limit before finding a match. Generate again to try a different search order.'
         : 'No exact match meets the draft rules for this target.');
       return;
     }
+    let poId;
+    try {
+      poId = await nextPoId(buyer);
+    } catch {
+      if (worker !== currentWorker) return;
+      clearResult();
+      status.textContent = 'Could not save the company’s PO sequence in this browser.';
+      return;
+    }
+    if (worker !== currentWorker) return;
+    clearResult();
+    const outputName = poFilename(filename, poId);
+    byId('po-id').textContent = 'PO ID: ' + poId;
     lines.replaceChildren();
     for (const item of data.lines) {
       const product = catalog[item.index];
@@ -459,7 +478,7 @@ form.addEventListener('submit', event => {
         row.insertCell().textContent = value;
       }
     }
-    const rows = poRows(catalog, data.lines, code, cents, buyer);
+    const rows = poRows(catalog, data.lines, code, cents, buyer, poId);
     byId('po-buyer').hidden = !buyer;
     byId('po-buyer').textContent = buyer ? 'Buyer company: ' + buyer : '';
     bindPoDownload(download, rows, outputName, 'csv', status);
@@ -475,6 +494,58 @@ form.addEventListener('submit', event => {
   };
   worker.postMessage({ catalog, currency: code, target: cents, previous });
 });
+
+let poCounterDatabase;
+
+async function nextPoId(buyer) {
+  if (!poCounterDatabase) {
+    poCounterDatabase = new Promise((resolve, reject) => {
+      const request = indexedDB.open('po-generator-sequences', 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('companies').createIndex('prefix', 'prefix', {unique:true});
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('PO sequence storage is busy.'));
+    }).catch(error => {
+      poCounterDatabase = undefined;
+      throw error;
+    });
+  }
+  const db = await poCounterDatabase;
+  const key = buyer.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
+  const company = key.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^A-Z0-9]+/g, '-')
+    .slice(0, 48).replace(/^-+|-+$/g, '') || 'COMPANY';
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('companies', 'readwrite');
+    const store = transaction.objectStore('companies');
+    let id;
+    function save(prefix, number) {
+      store.put({prefix, number}, key);
+      id = prefix + '-PO-' + String(number).padStart(5, '0');
+    }
+    const lookup = store.get(key);
+    lookup.onsuccess = () => {
+      const current = lookup.result;
+      if (current) {
+        save(current.prefix, current.number + 1);
+      } else {
+        const index = store.index('prefix');
+        function choosePrefix(suffix) {
+          const candidate = company + (suffix > 1 ? '-' + suffix : '');
+          const available = index.getKey(candidate);
+          available.onsuccess = () => {
+            if (available.result === undefined) save(candidate, 1);
+            else choosePrefix(suffix + 1);
+          };
+        }
+        choosePrefix(1);
+      }
+    };
+    transaction.oncomplete = () => resolve(id);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
 
 function parseAmount(value) {
   const amount = String(value ?? '').trim();
@@ -493,32 +564,32 @@ function poFilename(value, fallback) {
 const poHeaders = ['Product', 'Supplier', 'Listed unit', 'Units per pack', 'Packs', 'Total units', 'Currency', 'Unit price', 'Line total'];
 const exportFormats = {csv: 'CSV', xlsx: 'Excel', pdf: 'PDF'};
 
-function poRows(products, matched, code, cents, buyer) {
+function poRows(products, matched, code, cents, buyer, poId) {
   const rows = matched.map(item => {
     const product = products[item.index];
     return [product.name, product.supplier || '', product.unit, product.pack,
       item.packs, product.pack * item.packs, code, product[code], money(item.cents)];
   });
   rows.push(['Grand total', '', '', '', '', '', code, '', money(cents)]);
-  if (buyer) for (const row of rows) row.push(buyer);
+  for (const row of rows) row.push(buyer, poId);
   return rows;
 }
 
-function poExportHeaders(rows) {
-  return rows[0].length > poHeaders.length ? [...poHeaders, 'Buyer company'] : poHeaders;
+function poExportHeaders() {
+  return [...poHeaders, 'Buyer company', 'PO ID'];
 }
 
 function poCsv(rows) {
   const escaped = rows.map(row => [safeText(row[0]), safeText(row[1]), safeText(row[2]), ...row.slice(3).map((value, index) => index === 6 ? safeText(value) : value)]);
-  return '\uFEFF' + [poExportHeaders(rows), ...escaped].map(row => row.map(csvCell).join(',')).join('\r\n');
+  return '\uFEFF' + [poExportHeaders(), ...escaped].map(row => row.map(csvCell).join(',')).join('\r\n');
 }
 
 function poExcel(rows) {
   const values = rows.map(row => row.map((value, column) => (
     value !== '' && [7, 8].includes(column) ? Number(value) : value
   )));
-  const sheet = XLSX.utils.aoa_to_sheet([poExportHeaders(rows), ...values]);
-  sheet['!cols'] = [58, 30, 15, 15, 10, 14, 12, 19, 19, 34].map(wch => ({wch}));
+  const sheet = XLSX.utils.aoa_to_sheet([poExportHeaders(), ...values]);
+  sheet['!cols'] = [58, 30, 15, 15, 10, 14, 12, 19, 19, 34, 32].map(wch => ({wch}));
   for (let index = 0; index < rows.length; index++) {
     const unitPrice = sheet['H' + (index + 2)];
     if (unitPrice?.t === 'n') unitPrice.z = '0.00#############';
@@ -609,8 +680,9 @@ async function poPdf(rows, name) {
     y = pageHeight - margin;
     await draw('Purchase Order Draft', margin, y - 15, bold, 19);
     y -= 27;
-    const buyer = rows[0][poHeaders.length];
-    const details = buyer ? [name, 'Buyer company: ' + buyer] : [name];
+    const [buyer, poId] = rows[0].slice(poHeaders.length);
+    const details = ['PO ID: ' + poId, 'Buyer company: ' + buyer];
+    if (name !== poId) details.push(name);
     for (const line of details.flatMap(detail => wrap(detail, tableWidth, regular, 10))) {
       await draw(line, margin, y - 10, regular, 10);
       y -= 13;
@@ -751,7 +823,7 @@ batchGenerate.onclick = async () => {
       const code = String(entry.currency ?? '').trim().toUpperCase() || defaultCurrency;
       const buyer = String(entry.buyer ?? '').trim();
       const row = batchRows.insertRow();
-      for (const value of [entry.row, cents ? money(cents) : String(entry.amount ?? ''), code, buyer, String(entry.name ?? '')]) {
+      for (const value of [entry.row, cents ? money(cents) : String(entry.amount ?? ''), code, buyer, '', String(entry.name ?? '')]) {
         row.insertCell().textContent = value;
       }
       const outcome = row.insertCell();
@@ -759,8 +831,8 @@ batchGenerate.onclick = async () => {
         outcome.textContent = 'Invalid currency. Use USD or HKD.';
         continue;
       }
-      if (!cents || !String(entry.name ?? '').trim()) {
-        outcome.textContent = !cents ? 'Invalid target amount' : 'Missing filename';
+      if (!cents || !buyer) {
+        outcome.textContent = !cents ? 'Invalid target amount' : 'Missing buyer company';
         continue;
       }
       const result = await new Promise((resolve, reject) => {
@@ -772,14 +844,22 @@ batchGenerate.onclick = async () => {
         outcome.textContent = result.error || (result.limited ? 'Search limit reached' : 'No exact match under draft rules');
         continue;
       }
-      const baseName = poFilename(entry.name, 'po-row-' + entry.row);
+      let poId;
+      try {
+        poId = await nextPoId(buyer);
+      } catch {
+        outcome.textContent = 'Could not save the company’s PO sequence in this browser.';
+        continue;
+      }
+      const baseName = poFilename(entry.name, poId);
       let name = baseName;
       for (let suffix = 2; usedNames.has(name.toLowerCase()); suffix++) {
         name = baseName + '-' + suffix;
       }
       usedNames.add(name.toLowerCase());
-      row.cells[4].textContent = name;
-      const order = poRows(products, result.lines, code, cents, buyer);
+      row.cells[4].textContent = poId;
+      row.cells[5].textContent = name;
+      const order = poRows(products, result.lines, code, cents, buyer, poId);
       for (const [format, label] of Object.entries(exportFormats)) {
         const button = document.createElement('button');
         button.type = 'button';
