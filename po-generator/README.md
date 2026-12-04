@@ -15,3 +15,5 @@ The PO Numbering Register can be downloaded as an Excel record of the company pa
 Batch input columns can be reordered. A Purchase Order Creation Date header supplies the date in each export and in date-based IDs. A date is required for each draft. The generator flags missing or invalid dates.
 
 PDF drafts list only products and total units. The batch ZIP contains a copy of the uploaded workbook with PO ID and PO Filename appended to the matching worksheet. XLSX inputs retain their original workbook formatting. Legacy XLS inputs are converted to XLSX.
+
+Matching keeps each product line between 5% and 15% of the target and prefers more products for large budgets. PDF drafts can span up to two pages.

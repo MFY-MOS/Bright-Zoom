@@ -18,7 +18,7 @@
 </style>
 <main>
 <h1>PO Generator</h1>
-<p>Load your supplier price list, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Drafts use 5–10 distinct products. Each line contributes 5–30% of the target, and the largest two together contribute at most 55%.</p>
+<p>Load your supplier price list, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Each product line contributes 5–15% of the budget. The matcher looks for more distinct products on larger POs.</p>
 <form id="form">
 <div class="controls">
 <label>Price list<input id="file" type="file" accept=".xlsx,.xls,.csv"></label>
@@ -305,12 +305,13 @@ function readMappedPriceList(book, name, headerRow, columns, report = {}) {
 }
 
 function solve(catalog, currency, target, previous = '') {
-  const minimumProducts = 5;
-  const maximumProducts = 10;
+  const maximumProducts = 20;
   const deadline = Date.now() + 4500;
   const minimumLine = Math.ceil(target * 5 / 100);
-  const maximumLine = Math.floor(target * 30 / 100);
-  const maximumTopTwo = Math.floor(target * 55 / 100);
+  const maximumLine = Math.floor(target * 15 / 100);
+  if (!maximumLine) return {};
+  const minimumProducts = Math.max(5, Math.ceil(target / maximumLine));
+  if (minimumProducts > maximumProducts) return {};
   const lower = BigInt(minimumLine);
   const upper = BigInt(maximumLine);
   const products = catalog.flatMap((product, index) => {
@@ -339,7 +340,7 @@ function solve(catalog, currency, target, previous = '') {
   const accept = lines => {
     if (lines.length < minimumProducts || lines.length > maximumProducts) return;
     const values = lines.map(line => line.cents).sort((a, b) => b - a);
-    if (values[0] > maximumLine || values.at(-1) < minimumLine || values[0] + values[1] > maximumTopTwo) return;
+    if (values[0] > maximumLine || values.at(-1) < minimumLine) return;
 
     const key = signature(lines);
     if (key !== previous) return { lines, key };
@@ -364,11 +365,19 @@ function solve(catalog, currency, target, previous = '') {
   }
 
   const sampled = [...singles.values()];
+  const maxCount = Math.min(products.length, maximumProducts, Math.floor(target / minimumLine));
+  if (maxCount < minimumProducts) return {};
+  const large = target >= (currency === 'HKD' ? 40000000 : 5000000);
+  const medium = target >= (currency === 'HKD' ? 8000000 : 1000000);
+  const preferredCount = Math.min(maxCount, large ? 14 : medium ? 11 : 8);
+  let balancedFallback;
   const randomItem = list => list[Math.floor(Math.random() * list.length)];
   for (let attempt = 0; sampled.length && attempt < 45000; attempt++) {
-    if ((attempt & 255) === 0 && Date.now() > deadline) return incomplete();
-    const maxCount = Math.min(products.length, maximumProducts);
-    const count = attempt % 4 === 0 ? maxCount : minimumProducts + Math.floor(Math.random() * (maxCount - minimumProducts + 1));
+    if ((attempt & 255) === 0 && Date.now() > deadline) return balancedFallback || incomplete();
+    if (attempt === 400 && balancedFallback) return balancedFallback;
+    const from = attempt < 1500 ? Math.max(minimumProducts, preferredCount - 1) : minimumProducts;
+    const to = attempt < 1500 ? Math.min(maxCount, preferredCount + 3) : maxCount;
+    const count = from + Math.floor(Math.random() * (to - from + 1));
     const roundingPreference = attempt % 3 - 1;
     const lines = [];
     const used = new Set();
@@ -408,15 +417,21 @@ function solve(catalog, currency, target, previous = '') {
             product.index === line.index || product.cents(packs) !== remainder) continue;
         final = {index: product.index, packs, cents: remainder};
       }
-      const result = accept([...lines, line, final]);
-      if (result) return result;
+      const candidate = [...lines, line, final];
+      const result = accept(candidate);
+      if (!result) continue;
+      if (large && attempt < 400 && candidate.some(line => line.cents * 10 > target)) {
+        balancedFallback ||= result;
+        continue;
+      }
+      return result;
     }
   }
 
   // Keep separate totals for each line count. Descending counts ensure
   // every option extends a combination from earlier products only.
   const states = Array.from({length: maximumProducts}, () => new Map());
-  states[0].set('0', {sum: 0, largest: 0, second: 0});
+  states[0].set(0, {sum: 0});
   let stateCount = 1;
   for (const product of products) {
     const options = [];
@@ -434,19 +449,15 @@ function solve(catalog, currency, target, previous = '') {
           if (limitReached()) return incomplete();
           const total = parent.sum + line.cents;
           if (total > target) break;
-          const largest = Math.max(parent.largest, line.cents);
-          const second = Math.max(parent.second, Math.min(parent.largest, line.cents));
-          if (largest + second > maximumTopTwo) continue;
           if (total === target && count + 1 >= minimumProducts) {
             const lines = [line];
             for (let node = parent; node.line; node = node.parent) lines.push(node.line);
             const result = accept(lines);
             if (result) return result;
           } else if (total < target && count + 1 < maximumProducts) {
-            const key = total + ':' + largest + ':' + second;
-            if (states[count + 1].has(key)) continue;
+            if (states[count + 1].has(total)) continue;
             if (++stateCount > 250000) return incomplete();
-            states[count + 1].set(key, {sum: total, largest, second, parent, line});
+            states[count + 1].set(total, {sum: total, parent, line});
           }
         }
       }
@@ -1052,6 +1063,7 @@ async function poPdf(rows, name) {
   }
 
   async function newPage() {
+    if (doc.getPageCount() >= 2) throw new Error('The product descriptions do not fit on two PDF pages.');
     page = doc.addPage([pageWidth, pageHeight]);
     y = pageHeight - margin;
     await draw('Purchase Order Draft', margin, y - 15, bold, 19);
@@ -1100,8 +1112,8 @@ function bindPoDownload(button, rows, name, format, message) {
     try {
       const data = await poExport(rows, name, format);
       saveFile(new Blob([data], {type: exportMimeTypes[format]}), name + '.' + format);
-    } catch {
-      message.textContent = 'Could not export ' + name + ' as ' + exportFormats[format] + '.';
+    } catch (error) {
+      message.textContent = 'Could not export ' + name + ' as ' + exportFormats[format] + '. ' + (error.message || '');
     } finally {
       button.disabled = false;
     }
@@ -1286,8 +1298,8 @@ batchDownload.onclick = async () => {
     if (orders !== batchOrders) return;
     saveFile(blob, 'po-batch.zip');
     batchStatus.textContent = 'ZIP downloaded with the Excel batch summary.';
-  } catch {
-    if (orders === batchOrders) batchStatus.textContent = 'Could not prepare the ZIP. Try downloading again.';
+  } catch (error) {
+    if (orders === batchOrders) batchStatus.textContent = 'Could not prepare the ZIP. ' + (error.message || 'Try downloading again.');
   } finally {
     batchExporting = batchFile.disabled = batchDownloadOptions.disabled = false;
     refreshBatchDownload();
