@@ -18,7 +18,7 @@
 </style>
 <main>
 <h1>PO Generator</h1>
-<p>Load your supplier price list, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Each product line contributes 5–15% of the budget. The matcher looks for more distinct products on larger POs.</p>
+<p>Load your supplier price list, select a currency, and enter your estimated purchase budget. Supplier-facing drafts show items and quantities only. Larger budgets require more products: 7–12 for small POs, 12–20 for medium POs, and 20–30 for large POs.</p>
 <form id="form">
 <div class="controls">
 <label>Price list<input id="file" type="file" accept=".xlsx,.xls,.csv"></label>
@@ -305,12 +305,14 @@ function readMappedPriceList(book, name, headerRow, columns, report = {}) {
 }
 
 function solve(catalog, currency, target, previous = '') {
-  const maximumProducts = 20;
   const deadline = Date.now() + 4500;
-  const minimumLine = Math.ceil(target * 5 / 100);
-  const maximumLine = Math.floor(target * 15 / 100);
+  const large = target >= (currency === 'HKD' ? 40000000 : 5000000);
+  const medium = target >= (currency === 'HKD' ? 8000000 : 1000000);
+  const maximumProducts = large ? 30 : medium ? 20 : 12;
+  const minimumLine = Math.ceil(target * (large ? 2 : medium ? 3 : 5) / 100);
+  const maximumLine = Math.floor(target * (large ? 10 : 15) / 100);
   if (!maximumLine) return {};
-  const minimumProducts = Math.max(5, Math.ceil(target / maximumLine));
+  const minimumProducts = Math.max(large ? 20 : medium ? 12 : 7, Math.ceil(target / maximumLine));
   if (minimumProducts > maximumProducts) return {};
   const lower = BigInt(minimumLine);
   const upper = BigInt(maximumLine);
@@ -367,16 +369,12 @@ function solve(catalog, currency, target, previous = '') {
   const sampled = [...singles.values()];
   const maxCount = Math.min(products.length, maximumProducts, Math.floor(target / minimumLine));
   if (maxCount < minimumProducts) return {};
-  const large = target >= (currency === 'HKD' ? 40000000 : 5000000);
-  const medium = target >= (currency === 'HKD' ? 8000000 : 1000000);
-  const preferredCount = Math.min(maxCount, large ? 14 : medium ? 11 : 8);
-  let balancedFallback;
+  const preferredCount = Math.min(maxCount, large ? 25 : minimumProducts);
   const randomItem = list => list[Math.floor(Math.random() * list.length)];
   for (let attempt = 0; sampled.length && attempt < 45000; attempt++) {
-    if ((attempt & 255) === 0 && Date.now() > deadline) return balancedFallback || incomplete();
-    if (attempt === 400 && balancedFallback) return balancedFallback;
-    const from = attempt < 1500 ? Math.max(minimumProducts, preferredCount - 1) : minimumProducts;
-    const to = attempt < 1500 ? Math.min(maxCount, preferredCount + 3) : maxCount;
+    if ((attempt & 255) === 0 && Date.now() > deadline) return incomplete();
+    const from = large && attempt < 1000 ? preferredCount : minimumProducts;
+    const to = maxCount;
     const count = from + Math.floor(Math.random() * (to - from + 1));
     const roundingPreference = attempt % 3 - 1;
     const lines = [];
@@ -417,14 +415,8 @@ function solve(catalog, currency, target, previous = '') {
             product.index === line.index || product.cents(packs) !== remainder) continue;
         final = {index: product.index, packs, cents: remainder};
       }
-      const candidate = [...lines, line, final];
-      const result = accept(candidate);
-      if (!result) continue;
-      if (large && attempt < 400 && candidate.some(line => line.cents * 10 > target)) {
-        balancedFallback ||= result;
-        continue;
-      }
-      return result;
+      const result = accept([...lines, line, final]);
+      if (result) return result;
     }
   }
 
@@ -996,6 +988,8 @@ async function poPdf(rows, name) {
   const widths = [650, 132];
   const pdfHeaders = ['Product', 'Total units'];
   const pageWidth = 842, pageHeight = 595, margin = 30, size = 8;
+  const rowPadding = rows.length > 20 ? 5 : 10;
+  const rowLeading = rows.length > 20 ? 10 : 11;
   const tableWidth = widths.reduce((sum, width) => sum + width, 0);
   let page, y;
   doc.setTitle(name);
@@ -1050,11 +1044,11 @@ async function poPdf(rows, name) {
   }
 
   async function drawRow(cells, font) {
-    const height = 10 + 11 * Math.max(...cells.map(lines => lines.length));
+    const height = rowPadding + rowLeading * Math.max(...cells.map(lines => lines.length));
     let x = margin;
     for (const [index, lines] of cells.entries()) {
       for (const [line, text] of lines.entries()) {
-        await draw(text, x + 3, y - 12 - 11 * line, font, size);
+        await draw(text, x + 3, y - size - rowPadding / 2 - rowLeading * line, font, size);
       }
       x += widths[index];
     }
@@ -1085,8 +1079,8 @@ async function poPdf(rows, name) {
     const cells = [row[0], row[5]].map((value, column) => wrap(value, widths[column] - 6, font, size));
     const lineCount = Math.max(...cells.map(lines => lines.length));
     for (let start = 0; start < lineCount;) {
-      if (y - margin < 21) await newPage();
-      const count = Math.min(lineCount - start, Math.floor((y - margin - 10) / 11));
+      if (y - margin < rowPadding + rowLeading) await newPage();
+      const count = Math.min(lineCount - start, Math.floor((y - margin - rowPadding) / rowLeading));
       await drawRow(cells.map(lines => lines.slice(start, start + count)), font);
       start += count;
     }
